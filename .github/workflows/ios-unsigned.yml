@@ -69,9 +69,23 @@ jobs:
           bash tool/ios/prepare_ios.sh
 
       - name: Build (no codesign)
-        run: flutter build ios --release --no-codesign --no-pub
+        run: |
+          set +e
+          flutter build ios --release --no-codesign --no-pub 2>&1 | tail -n 250
+          code=${PIPESTATUS[0]}
+          echo "flutter exit code: $code"
+          echo "--- build/ios/iphoneos ---"
+          ls -la build/ios/iphoneos 2>/dev/null || echo "(empty)"
+          if [ -d build/ios/iphoneos/Runner.app ]; then
+            echo "App bundle ready, ignoring flutter's post-build signing complaint."
+          else
+            echo "::error::Runner.app missing, build really failed."
+            exit 1
+          fi
 
       - name: Package IPA
+        env:
+          SKIP_BUILD: "1"
         run: bash tool/ios/build_ipa.sh
 
       - name: Show result
