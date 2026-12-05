@@ -1,0 +1,95 @@
+name: iOS Unsigned IPA
+
+# 在 GitHub 的 macOS 机器上编译 XMPlus 的未签名 IPA。
+# 用法：Fork 仓库 → Actions 启用工作流 → Run workflow → 下载 artifact。
+on:
+  workflow_dispatch:
+    inputs:
+      flutter_version:
+        description: "Flutter 版本（留空 = 最新 stable，仓库要求 >= 3.47.9）"
+        required: false
+        default: ""
+      bundle_id:
+        description: "iOS Bundle ID"
+        required: false
+        default: "tkstudio.xmplus"
+      min_ios:
+        description: "最低 iOS 版本"
+        required: false
+        default: "14.0"
+      patch_audio:
+        description: "应用音频会话补丁（1=是，0=否；若真机启动崩溃可改 0 重试）"
+        required: false
+        default: "1"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ios-unsigned.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ inputs.flutter_version }}
+          architecture: arm64
+          cache: true
+
+      - name: Toolchain info
+        run: |
+          flutter --version
+          xcodebuild -version
+          pod --version || true
+
+      - name: Prepare iOS target and patches
+        env:
+          BUNDLE_ID: ${{ inputs.bundle_id || 'tkstudio.xmplus' }}
+          MIN_IOS: ${{ inputs.min_ios || '14.0' }}
+          PATCH_AUDIO: ${{ inputs.patch_audio || '1' }}
+        run: bash tool/ios/prepare_ios.sh
+
+      - name: Build (no codesign)
+        run: flutter build ios --release --no-codesign --no-pub
+
+      - name: Package IPA
+        run: bash tool/ios/build_ipa.sh
+
+      - name: Show result
+        run: |
+          ls -lh build/ipa/
+          shasum -a 256 build/ipa/*.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: XMPlus-ios-unsigned
+          path: build/ipa/*.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload dSYM
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: XMPlus-ios-dsym
+          path: build/ios/iphoneos/*.dSYM
+          if-no-files-found: ignore
+          retention-days: 7

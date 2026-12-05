@@ -1,0 +1,95 @@
+diff --git a/lib/services/app_runtime.dart b/lib/services/app_runtime.dart
+index ec420cb..436f88c 100644
+--- a/lib/services/app_runtime.dart
++++ b/lib/services/app_runtime.dart
+@@ -529,6 +529,8 @@ class AppRuntime extends ChangeNotifier {
+     final parent = Platform.isAndroid
+         ? await getExternalStorageDirectory() ??
+               await getApplicationSupportDirectory()
++        : Platform.isIOS
++        ? await getApplicationDocumentsDirectory() // [ios-patch] iOS 无 Downloads 目录，落到 Documents
+         : await getDownloadsDirectory() ??
+               await getApplicationDocumentsDirectory();
+     final directory = await Directory(p.join(parent.path, 'XMPlus'))
+diff --git a/lib/services/audio_driver.dart b/lib/services/audio_driver.dart
+index 7bf0e8f..bf4b764 100644
+--- a/lib/services/audio_driver.dart
++++ b/lib/services/audio_driver.dart
+@@ -374,7 +374,12 @@ class MediaKitAudioDriver implements AudioDriver {
+ 
+     if (_session case final session?) return session;
+     final session = await AudioSession.instance;
+-    await session.configure(const AudioSessionConfiguration.speech());
++    await session.configure(
++      // [ios-patch] iOS 用 playback 类别才能持续后台播放；Android 保持语音优化配置。
++      Platform.isIOS
++          ? AudioSessionConfiguration.music()
++          : const AudioSessionConfiguration.speech(),
++    );
+     if (_closed) return session;
+     _session = session;
+     _subscriptions.addAll([
+@@ -451,11 +456,12 @@ class MediaKitAudioDriver implements AudioDriver {
+ 
+     final player = _player;
+     if (player == null || !_canPlay(intent)) return;
+-    if (Platform.isAndroid) {
++    if (Platform.isAndroid || Platform.isIOS) {
+       final session = await _audioSession();
+       if (!_canPlay(intent)) return;
+       final granted = await session.setActive(true);
+-      if (!granted) {
++      // [ios-patch] iOS 上 setActive 拿不到「焦点」语义，失败不阻断播放。
++      if (!granted && Platform.isAndroid) {
+         await player.pause();
+         throw StateError('无法获取音频焦点，请稍后重试');
+       }
+diff --git a/lib/services/download_paths.dart b/lib/services/download_paths.dart
+index 582f0d2..93b4ccc 100644
+--- a/lib/services/download_paths.dart
++++ b/lib/services/download_paths.dart
+@@ -429,6 +429,33 @@ class DownloadPaths {
+     });
+   }
+ 
++  // [ios-patch] Darwin 的 struct statvfs 前六个字段均为 8 字节无符号长整型：
++  // f_bsize(0) f_frsize(1) f_blocks(2) f_bfree(3) f_bavail(4) f_favail(5)。
++  static int _darwinAvailableBytes(String root) {
++    AppLog.instance.trace(
++      "lib/services/download_paths.dart::DownloadPaths._darwinAvailableBytes",
++    );
++    final library = DynamicLibrary.process();
++    final statvfs = library.lookupFunction<
++        Int32 Function(Pointer<Utf8>, Pointer<Uint8>),
++        int Function(Pointer<Utf8>, Pointer<Uint8>)>("statvfs");
++    return using((arena) {
++      final target = root.toNativeUtf8(allocator: arena);
++      final buffer = arena<Uint8>(160);
++      if (statvfs(target, buffer) != 0) {
++        throw const XmlyException('disk_space_unavailable', '无法查询下载目录的可用空间');
++      }
++      final words = buffer.cast<Uint64>();
++      final fragmentSize = words[1];
++      final available = words[4];
++      if (fragmentSize == 0 ||
++          available > 0x7fffffffffffffff ~/ fragmentSize) {
++        throw const XmlyException('disk_space_unavailable', '无法查询下载目录的可用空间');
++      }
++      return available * fragmentSize;
++    });
++  }
++
+   static String _absoluteRoot(String root) {
+     AppLog.instance.trace(
+       "lib/services/download_paths.dart::DownloadPaths._absoluteRoot",
+@@ -517,6 +544,10 @@ class DownloadPaths {
+           Platform.isIOS)) {
+         throw const XmlyException('disk_space_unsupported', '当前平台不支持查询可用空间');
+       }
++      // [ios-patch] iOS 禁止 fork/exec，没有 df，直接读 statvfs。
++      if (Platform.isIOS) {
++        return _darwinAvailableBytes(root);
++      }
+       try {
+         final result = await Process.run(
+           'df',
