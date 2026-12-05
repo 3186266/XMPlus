@@ -38,7 +38,7 @@ CONFIG="Release"
 
 if [ "$SKIP_BUILD" != "1" ]; then
   say "生成 Flutter iOS 配置（xcconfig / Pods）"
-  "$FLUTTER_BIN" build ios "--$BUILD_MODE" --config-only --no-pub
+  "$FLUTTER_BIN" build ios "--$BUILD_MODE" --config-only --no-codesign --no-pub
 
   if [ ! -d ios/Pods ]; then
     say "pod install"
