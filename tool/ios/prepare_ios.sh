@@ -114,9 +114,9 @@ end
 EOF
 
 # ------------------------------------------- 4. Xcode 工程：Bundle ID / 版本 ---
-say "修正 Xcode 工程：Bundle ID=$BUNDLE_ID，部署目标=$MIN_IOS，版本=$BUILD_NAME($BUILD_NUMBER)"
+say "修正 Xcode 工程：Bundle ID=${BUNDLE_ID}，部署目标=${MIN_IOS}，版本=${BUILD_NAME}(${BUILD_NUMBER})"
 PBX="ios/Runner.xcodeproj/project.pbxproj"
-[ -f "$PBX" ] || die "缺少 $PBX，ios 骨架生成失败"
+[ -f "$PBX" ] || die "缺少 ${PBX}，ios 骨架生成失败"
 "$PY" - "$PBX" "$BUNDLE_ID" "$MIN_IOS" "$BUILD_NAME" "$BUILD_NUMBER" <<'PYEOF'
 import re, sys, pathlib
 pbx, bundle_id, min_ios, name, number = sys.argv[1:6]

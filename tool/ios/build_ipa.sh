@@ -35,7 +35,7 @@ if [ "$SKIP_BUILD" != "1" ]; then
 fi
 
 APP="build/ios/iphoneos/Runner.app"
-[ -d "$APP" ] || die "找不到 $APP，构建未产出 app bundle"
+[ -d "$APP" ] || die "找不到 ${APP}，构建未产出 app bundle"
 
 OUT_DIR="build/ipa"
 IPA="$OUT_DIR/XMPlus-$VERSION-ios-unsigned.ipa"
