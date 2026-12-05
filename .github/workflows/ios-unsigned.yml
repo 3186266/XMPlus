@@ -14,9 +14,9 @@ on:
         required: false
         default: "tkstudio.xmplus"
       min_ios:
-        description: "最低 iOS 版本"
+        description: "最低 iOS 版本（Flutter 3.50 下限 15.0）"
         required: false
-        default: "14.0"
+        default: "15.0"
       patch_audio:
         description: "应用音频会话补丁（1=是，0=否；若真机启动崩溃可改 0 重试）"
         required: false
@@ -61,7 +61,7 @@ jobs:
       - name: Prepare iOS target and patches
         env:
           BUNDLE_ID: ${{ inputs.bundle_id || 'tkstudio.xmplus' }}
-          MIN_IOS: ${{ inputs.min_ios || '14.0' }}
+          MIN_IOS: ${{ inputs.min_ios || '15.0' }}
           PATCH_AUDIO: ${{ inputs.patch_audio || '1' }}
         run: |
           # 保险：上游/上传过程中可能出现 CRLF，脚本必须 LF 才能执行

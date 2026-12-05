@@ -5,7 +5,7 @@
 # 可用环境变量：
 #   FLUTTER_BIN        flutter 可执行文件（默认 flutter）
 #   BUNDLE_ID          iOS Bundle ID（默认 tkstudio.xmplus）
-#   MIN_IOS            最低 iOS 版本（默认 14.0）
+#   MIN_IOS            最低 iOS 版本（默认 15.0，Flutter 3.50 强制下限）
 #   DISPLAY_NAME       桌面图标名称（默认 XMPlus）
 #   PATCH_AUDIO        1=应用音频会话补丁（默认 1），0=跳过（若启动崩溃可先关掉）
 #   SKIP_PUB_GET       1=跳过 flutter pub get
@@ -17,7 +17,7 @@ cd "$ROOT"
 
 FLUTTER_BIN="${FLUTTER_BIN:-flutter}"
 BUNDLE_ID="${BUNDLE_ID:-tkstudio.xmplus}"
-MIN_IOS="${MIN_IOS:-14.0}"
+MIN_IOS="${MIN_IOS:-15.0}"
 DISPLAY_NAME="${DISPLAY_NAME:-XMPlus}"
 PATCH_AUDIO="${PATCH_AUDIO:-1}"
 SKIP_PUB_GET="${SKIP_PUB_GET:-0}"
@@ -245,5 +245,8 @@ if [ "$SKIP_PUB_GET" != "1" ]; then
 else
   say "跳过 flutter pub get"
 fi
+
+# ------------------------------- 9.1 修 pub 缓存里的未来-SDK 依赖 ------------
+"$PY" "$HERE/pub_patches.py"
 
 say "预处理完成。下一步：bash tool/ios/build_ipa.sh"

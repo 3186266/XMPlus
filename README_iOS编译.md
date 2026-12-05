@@ -33,7 +33,7 @@ Fork 后进入仓库首页 → **Add file → Upload files** → 把解压出来
 - 参数默认即可：
   - `flutter_version` 留空（= 最新 stable；仓库 `pubspec` 要求 `>= 3.47.9`，若报 SDK 版本不满足，这里填 `3.47.9`）
   - `bundle_id` 默认 `tkstudio.xmplus`
-  - `min_ios` 默认 `14.0`
+  - `min_ios` 默认 `15.0`（Flutter 3.50 强制下限）
   - `patch_audio` 默认 `1`
 - 单次约 15–30 分钟（首次 cocoapods 拉依赖较慢）
 
@@ -86,7 +86,7 @@ flutter build ipa --release --export-method development
 ### 3.2 配置补丁
 | 文件 | 改动 |
 |---|---|
-| `ios/Podfile` | `platform :ios, '14.0'`；`post_install` 把所有 pod 的部署目标统一抬到 14.0，并关闭 Bitcode / Xcode 15+ 的 Run Script 沙箱 |
+| `ios/Podfile` | `platform :ios, '15.0'`；`post_install` 把所有 pod 的部署目标统一抬到 15.0，并关闭 Bitcode / Xcode 15+ 的 Run Script 沙箱 |
 | `ios/Runner.xcodeproj/project.pbxproj` | Bundle ID → `tkstudio.xmplus`（含 RunnerTests）、`DEVELOPMENT_TEAM` 置空、版本号取自 pubspec |
 | `ios/Runner/Info.plist` | `UIBackgroundModes: audio`（后台播放）、`NSAppTransportSecurity` 全放开（接口含 http / 自签域名）、`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`（下载目录在「文件」App 可见）、`ITSAppUsesNonExemptEncryption=false`、`LSApplicationQueriesSchemes` |
 | `ios/Runner/Assets.xcassets/AppIcon.appiconset` | 用 `assets/branding/xmplus.png` 生成的 1024 单尺寸图标（Xcode 14+ universal 格式）替换 Flutter 默认图标 |
