@@ -63,7 +63,10 @@ jobs:
           BUNDLE_ID: ${{ inputs.bundle_id || 'tkstudio.xmplus' }}
           MIN_IOS: ${{ inputs.min_ios || '14.0' }}
           PATCH_AUDIO: ${{ inputs.patch_audio || '1' }}
-        run: bash tool/ios/prepare_ios.sh
+        run: |
+          # 保险：上游/上传过程中可能出现 CRLF，脚本必须 LF 才能执行
+          sed -i '' -e 's/\r$//' tool/ios/*.sh tool/ios/*.py 2>/dev/null || true
+          bash tool/ios/prepare_ios.sh
 
       - name: Build (no codesign)
         run: flutter build ios --release --no-codesign --no-pub
