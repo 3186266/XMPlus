@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""修补 pub 缓存里第三方插件源码在 Xcode 16 / iOS 18 SDK 下的编译问题。
+"""修补 pub 缓存里第三方包在 Xcode 16 / iOS 18 SDK / Dart 3.14 下的编译问题。
 
-这些包声明了未来 SDK 的 API（如 isiOSAppOnVision 需要 iOS 26 SDK），
-在 GitHub 的 macos-15 镜像（Xcode 16.4）上会直接编译失败。
+两类问题：
+1. device_info_plus 13.3.0 调用 isiOSAppOnVision（需 iOS 26 SDK），Xcode 16 编不过；
+2. nativeapi 0.5.10 的 run_native_app.dart 使用 Isolate.create 等 Dart 3.13
+   实验 VM API，Dart 3.14 已移除，kernel_snapshot 直接报错。
+
 补丁只改本地 pub 缓存副本，幂等，可重复执行。
 """
 from __future__ import annotations
@@ -21,10 +24,10 @@ def cache_root() -> str:
 
 def hosted(pattern: str) -> list[pathlib.Path]:
     base = os.path.join(cache_root(), "hosted", "pub.dev")
-    return [pathlib.Path(p) for p in glob.glob(os.path.join(base, pattern))]
+    return [pathlib.Path(p) for p in sorted(glob.glob(os.path.join(base, pattern)))]
 
 
-# ---------------------------------------------------------------- 补丁定义 --
+# ------------------------------------------------------------ device_info_plus
 VISION_RE = re.compile(
     r"\n[ \t]*if \(@available\(iOS 26\.[0-9]+, \*\)\) \{\n"
     r"[ \t]*isiOSAppOnVision = \[NSNumber numberWithBool:\[info isiOSAppOnVision\]\];\n"
@@ -41,7 +44,7 @@ def patch_device_info_plus() -> str:
     for f in files:
         text = f.read_text(encoding="utf-8")
         if "isiOSAppOnVision]" not in text:
-            msgs.append(f"{f.parent.name}: 已打过或无需补丁")
+            msgs.append(f"{f.name}: 已打过或无需补丁")
             continue
         new, n = VISION_RE.subn(
             "\n    // xmplus-ios-patch: isiOSAppOnVision 依赖 iOS 26 SDK，Xcode 16 无法编译",
@@ -55,7 +58,42 @@ def patch_device_info_plus() -> str:
     return "device_info_plus: " + "; ".join(msgs)
 
 
-PATCHES = [("device_info_plus", patch_device_info_plus)]
+# ------------------------------------------------------------------- nativeapi
+RUN_NATIVE_RE = re.compile(r"void runNativeApp\(void Function\(\) main\) \{.*?\n\}", re.S)
+
+RUN_NATIVE_STUB = (
+    "void runNativeApp(void Function() main) {\n"
+    "  // xmplus-ios-patch: Isolate.create / runEventLoopSync 属 Dart 3.13 实验 VM API，\n"
+    "  // Dart 3.14 已移除；Flutter 应用不会走这个入口，直接拒绝执行以保证编译通过。\n"
+    "  throw UnsupportedError('runNativeApp 不支持当前 Dart SDK');\n"
+    "}"
+)
+
+
+def patch_nativeapi() -> str:
+    """nativeapi.dart 导出了 src/run_native_app.dart，所以它一定进编译单元。"""
+    files = hosted("nativeapi-*/lib/src/run_native_app.dart")
+    if not files:
+        return "nativeapi: 未找到源码，跳过"
+    msgs = []
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        if "xmplus-ios-patch: Isolate.create" in text:
+            msgs.append(f"{f.parent.parent.parent.name}: 已打过")
+            continue
+        new, n = RUN_NATIVE_RE.subn(RUN_NATIVE_STUB, text, count=1)
+        if n:
+            f.write_text(new, encoding="utf-8")
+            msgs.append(f"{f.name}: runNativeApp 已桩化")
+        else:
+            msgs.append(f"{f.name}: 锚点未命中，请人工检查")
+    return "nativeapi: " + "; ".join(msgs)
+
+
+PATCHES = [
+    ("device_info_plus", patch_device_info_plus),
+    ("nativeapi", patch_nativeapi),
+]
 
 
 def main() -> int:
