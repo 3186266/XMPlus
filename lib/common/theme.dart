@@ -277,17 +277,29 @@ ThemeData getThemeData({
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: isOled ? Colors.black : colorScheme.surfaceContainerLow,
       surfaceTintColor: Colors.transparent,
+      height: 62,
+      elevation: 0,
       indicatorColor: colorScheme.primary.withValues(alpha: .1),
       indicatorShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
       ),
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 11,
+          height: 1.15,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+          color: selected ? colorScheme.primary : colorScheme.onSurfaceVariant,
+        );
+      }),
       iconTheme: WidgetStateProperty.resolveWith((states) {
         AppLog.instance.trace("lib/common/theme.dart::getThemeData.closure#1");
 
+        final selected = states.contains(WidgetState.selected);
         return IconThemeData(
-          color: states.contains(WidgetState.selected)
-              ? colorScheme.primary
-              : colorScheme.onSurfaceVariant,
+          size: selected ? 23 : 22,
+          color: selected ? colorScheme.primary : colorScheme.onSurfaceVariant,
         );
       }),
     ),
@@ -428,14 +440,14 @@ ThemeData getThemeData({
     ),
     listTileTheme: const ListTileThemeData(
       controlAffinity: ListTileControlAffinity.leading,
-      minTileHeight: 48,
-      minVerticalPadding: 10,
+      minTileHeight: 44,
+      minVerticalPadding: 6,
       horizontalTitleGap: 12,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: colorScheme.surfaceContainerLow,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(color: colorScheme.outlineVariant),

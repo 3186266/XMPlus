@@ -1267,7 +1267,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
             current && _liked
                 ? Icons.thumb_up_rounded
                 : Icons.thumb_up_outlined,
-            size: 20,
+            size: 24,
             semanticLabel: current && _liked ? '取消点赞' : '点赞',
           ),
           label: count?.toString() ?? '—',
@@ -1521,7 +1521,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
           _favorite == true
               ? Icons.favorite_rounded
               : Icons.favorite_border_rounded,
-          size: 20,
+          size: 24,
         ),
         label: count?.toString() ?? '—',
       );
@@ -1571,7 +1571,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
           icon: Badge(
             smallSize: 6,
             backgroundColor: colors.outline,
-            child: const Icon(Icons.favorite_border_rounded, size: 20),
+            child: const Icon(Icons.favorite_border_rounded, size: 24),
           ),
           label: count?.toString() ?? '—',
         );
@@ -1969,7 +1969,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
                 child: Slider(
                   key: dock ? const ValueKey('dockSeekSlider') : null,
                   padding: EdgeInsets.symmetric(
-                    vertical: dock ? 12 : 22,
+                    vertical: dock ? 10 : 12,
                     horizontal: 5,
                   ),
                   value: position,
@@ -2303,8 +2303,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleLarge?.copyWith(
-                fontSize: compact ? 18 : 24,
-                height: 1.45,
+                fontSize: compact ? 17 : 21,
+                height: 1.28,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -2312,7 +2312,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
                 (track.albumId.isNotEmpty ||
                     track.album.isNotEmpty ||
                     artist.isNotEmpty)) ...[
-              SizedBox(height: compact ? 4 : 10),
+              SizedBox(height: compact ? 2 : 6),
               if (track.albumId.isNotEmpty)
                 TextButton(
                   key: const ValueKey('playerAlbumLink'),
@@ -2323,7 +2323,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
                     _openAlbum(track.albumId);
                   },
                   style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    minimumSize: const Size(0, 32),
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    textStyle: theme.textTheme.bodySmall,
                     alignment: widePlayer
                         ? Alignment.center
                         : Alignment.centerLeft,
@@ -2380,8 +2384,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
                       );
                     },
                     style: TextButton.styleFrom(
-                      minimumSize: const Size(48, 48),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
+                      textStyle: theme.textTheme.bodySmall,
                       alignment: widePlayer
                           ? Alignment.center
                           : Alignment.centerLeft,
@@ -2393,11 +2400,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
                           child: ClipOval(
                             child: CoverImage(
                               uri: creatorAlbum?.anchorAvatarUrl,
-                              size: 28,
+                              size: 24,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         Flexible(
                           child: Text(
                             artist,
@@ -2415,8 +2422,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
         );
         final quickControls = Wrap(
           alignment: WrapAlignment.center,
-          spacing: 4,
-          runSpacing: 4,
+          spacing: 10,
+          runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             PlaybackModeButton(runtime: _runtime),
@@ -2438,7 +2445,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
               },
               icon: Icon(
                 sleep == null ? Icons.timer_outlined : Icons.timer,
-                size: 20,
+                size: 24,
               ),
               label: '定时关闭',
               tooltip: sleepLabel,
@@ -2447,8 +2454,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
         );
         final contentActions = Wrap(
           alignment: WrapAlignment.center,
-          spacing: 4,
-          runSpacing: 4,
+          spacing: 10,
+          runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _likeControl(track),
@@ -2478,12 +2485,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
                         }
                       });
                     },
-              icon: const Icon(Icons.bookmark_add_outlined, size: 20),
+              icon: const Icon(Icons.bookmark_add_outlined, size: 24),
               label: '书签',
             ),
             PlaybackActionButton(
               onPressed: _queue,
-              icon: const Icon(Icons.queue_music_rounded, size: 20),
+              icon: const Icon(Icons.queue_music_rounded, size: 24),
               label: '播放列表',
             ),
           ],
@@ -2496,6 +2503,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
                   '快退',
                   Icons.replay_rounded,
                   track == null ? null : player.seekBackward,
+                  size: 44,
+                  iconSize: 22,
                   tooltip: _keyHint(
                     '后退 ${settings.seekBackwardSeconds} 秒',
                     '←',
@@ -2506,10 +2515,13 @@ class _PlayerPanelState extends State<PlayerPanel> {
                   '快进',
                   Icons.forward_rounded,
                   track == null ? null : player.seekForward,
+                  size: 44,
+                  iconSize: 22,
                   tooltip: _keyHint('前进 ${settings.seekForwardSeconds} 秒', '→'),
                 ),
               ],
             ),
+            const SizedBox(height: 2),
             DefaultTextStyle(
               style: (theme.textTheme.bodySmall ?? const TextStyle()).copyWith(
                 color: colors.onSurfaceVariant,
@@ -2518,32 +2530,33 @@ class _PlayerPanelState extends State<PlayerPanel> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(playbackTime(position)),
-                  Text(playbackTime(max)),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Text(playbackTime(position)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Text(playbackTime(max)),
+                  ),
                 ],
               ),
             ),
           ],
         );
         final controls = Padding(
-          padding: EdgeInsets.symmetric(
-            vertical: compact
-                ? 8
-                : widePlayer
-                ? 12
-                : 20,
-          ),
+          padding: const EdgeInsets.symmetric(vertical: 2),
           child: Wrap(
             alignment: WrapAlignment.center,
-            spacing: 4,
-            runSpacing: 4,
+            spacing: compact ? 18 : 28,
+            runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _button(
                 '上一集',
                 Icons.skip_previous_rounded,
                 track == null ? null : player.previous,
-                iconSize: 30,
+                size: 48,
+                iconSize: 26,
               ),
               playControl(
                 key: const ValueKey('playerPlayPause'),
@@ -2554,7 +2567,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
                 '下一集',
                 Icons.skip_next_rounded,
                 track == null ? null : player.next,
-                iconSize: 30,
+                size: 48,
+                iconSize: 26,
               ),
             ],
           ),
@@ -2573,7 +2587,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
                     player.cancelSleep();
                     _runtime.changed();
                   },
-                  icon: const Icon(Icons.timer_off_outlined, size: 20),
+                  icon: const Icon(Icons.timer_off_outlined, size: 24),
                   label: '取消定时',
                 ),
               ),
@@ -2694,7 +2708,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
                                     padding: EdgeInsets.all(compact ? 8 : 16),
                                     child: Column(
                                       mainAxisAlignment:
-                                          MainAxisAlignment.spaceEvenly,
+                                          MainAxisAlignment.spaceBetween,
                                       children: [
                                         metadata,
                                         const SizedBox(height: 8),

@@ -374,7 +374,12 @@ class MediaKitAudioDriver implements AudioDriver {
 
     if (_session case final session?) return session;
     final session = await AudioSession.instance;
-    await session.configure(const AudioSessionConfiguration.speech());
+    await session.configure(
+      // [ios-patch] iOS 用 playback 类别才能持续后台播放；Android 保持语音优化配置。
+      Platform.isIOS
+          ? AudioSessionConfiguration.music()
+          : const AudioSessionConfiguration.speech(),
+    );
     if (_closed) return session;
     _session = session;
     _subscriptions.addAll([
@@ -451,11 +456,12 @@ class MediaKitAudioDriver implements AudioDriver {
 
     final player = _player;
     if (player == null || !_canPlay(intent)) return;
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       final session = await _audioSession();
       if (!_canPlay(intent)) return;
       final granted = await session.setActive(true);
-      if (!granted) {
+      // [ios-patch] iOS 上 setActive 拿不到「焦点」语义，失败不阻断播放。
+      if (!granted && Platform.isAndroid) {
         await player.pause();
         throw StateError('无法获取音频焦点，请稍后重试');
       }

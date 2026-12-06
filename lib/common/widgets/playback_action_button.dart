@@ -11,7 +11,7 @@ class PlaybackActionButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.tooltip,
-    this.size = 64,
+    this.size = 60,
     this.emphasized = false,
     this.showLabel = true,
   });
@@ -38,7 +38,9 @@ class PlaybackActionButton extends StatelessWidget {
     final textStyle =
         theme.textTheme.labelMedium ?? const TextStyle(fontSize: 12);
     final fontSize = textStyle.fontSize ?? 12;
-    final iconSize = 20 + (size - 48) / 4;
+    final iconSize = showLabel
+        ? math.max(20.0, size * 0.40)
+        : 20 + (size - 48) / 4;
     final extent = math.max(
       48.0,
       showLabel
@@ -128,7 +130,7 @@ class PlaybackActionButton extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     iconWidget,
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Flexible(
                       child: Text(
                         label,

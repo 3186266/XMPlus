@@ -429,6 +429,33 @@ class DownloadPaths {
     });
   }
 
+  // [ios-patch] Darwin 的 struct statvfs 前六个字段均为 8 字节无符号长整型：
+  // f_bsize(0) f_frsize(1) f_blocks(2) f_bfree(3) f_bavail(4) f_favail(5)。
+  static int _darwinAvailableBytes(String root) {
+    AppLog.instance.trace(
+      "lib/services/download_paths.dart::DownloadPaths._darwinAvailableBytes",
+    );
+    final library = DynamicLibrary.process();
+    final statvfs = library.lookupFunction<
+        Int32 Function(Pointer<Utf8>, Pointer<Uint8>),
+        int Function(Pointer<Utf8>, Pointer<Uint8>)>("statvfs");
+    return using((arena) {
+      final target = root.toNativeUtf8(allocator: arena);
+      final buffer = arena<Uint8>(160);
+      if (statvfs(target, buffer) != 0) {
+        throw const XmlyException('disk_space_unavailable', '无法查询下载目录的可用空间');
+      }
+      final words = buffer.cast<Uint64>();
+      final fragmentSize = words[1];
+      final available = words[4];
+      if (fragmentSize == 0 ||
+          available > 0x7fffffffffffffff ~/ fragmentSize) {
+        throw const XmlyException('disk_space_unavailable', '无法查询下载目录的可用空间');
+      }
+      return available * fragmentSize;
+    });
+  }
+
   static String _absoluteRoot(String root) {
     AppLog.instance.trace(
       "lib/services/download_paths.dart::DownloadPaths._absoluteRoot",
@@ -516,6 +543,10 @@ class DownloadPaths {
           Platform.isAndroid ||
           Platform.isIOS)) {
         throw const XmlyException('disk_space_unsupported', '当前平台不支持查询可用空间');
+      }
+      // [ios-patch] iOS 禁止 fork/exec，没有 df，直接读 statvfs。
+      if (Platform.isIOS) {
+        return _darwinAvailableBytes(root);
       }
       try {
         final result = await Process.run(

@@ -11,7 +11,7 @@ class PlaybackVolumeControl extends StatefulWidget {
   const PlaybackVolumeControl({
     required this.runtime,
     this.vertical = false,
-    this.size = 64,
+    this.size = 60,
     super.key,
   });
 

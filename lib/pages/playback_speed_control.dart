@@ -12,7 +12,7 @@ class PlaybackSpeedControl extends StatefulWidget {
   const PlaybackSpeedControl({
     required this.runtime,
     this.albumId,
-    this.size = 64,
+    this.size = 60,
     super.key,
   });
 

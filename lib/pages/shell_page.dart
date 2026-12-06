@@ -411,6 +411,9 @@ class _ShellPageState extends State<ShellPage> {
                 )
               : NavigationBar(
                   maintainBottomViewPadding: true,
+                  height: 62,
+                  labelBehavior:
+                      NavigationDestinationLabelBehavior.alwaysShow,
                   onDestinationSelected: _select,
                   selectedIndex: _selectedIndex,
                   destinations: _destinations.map((destination) {

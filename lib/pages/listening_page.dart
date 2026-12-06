@@ -1452,9 +1452,9 @@ class _ListeningPageState extends State<ListeningPage>
     return ListTile(
       contentPadding: EdgeInsets.symmetric(
         horizontal: compact ? 8 : 12,
-        vertical: 2,
+        vertical: 4,
       ),
-      minTileHeight: 64,
+      minTileHeight: 60,
       minVerticalPadding: 4,
       horizontalTitleGap: 12,
       leading: compact ? null : CoverImage(uri: track.coverUrl, size: 48),
@@ -1473,11 +1473,14 @@ class _ListeningPageState extends State<ListeningPage>
           ),
           if (position > 0 && progress != null)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 2,
-                semanticsLabel: positionLabel,
+              padding: const EdgeInsets.only(top: 6),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 3,
+                  semanticsLabel: positionLabel,
+                ),
               ),
             ),
         ],
@@ -1614,7 +1617,7 @@ class _ListeningPageState extends State<ListeningPage>
               final row = rows[index];
               return row is String
                   ? Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
                       child: AdaptiveText(
                         row,
                         style: Theme.of(context).textTheme.labelLarge?.copyWith(
@@ -2251,22 +2254,31 @@ class _ListeningPageState extends State<ListeningPage>
           "lib/pages/listening_page.dart::_ListeningPageState._libraryHeader.closure#1",
         );
         final title = Wrap(
-          spacing: 16,
+          spacing: 12,
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
               '我的收听',
               style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                fontSize: 30,
+                fontSize: 26,
                 fontWeight: FontWeight.w600,
-                height: 1.3,
+                height: 1.25,
               ),
             ),
             TextButton.icon(
               key: const ValueKey('followedAnchorsLink'),
               onPressed: _openFollowedAnchors,
-              icon: const Icon(Icons.people_outline, size: 18),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                textStyle: Theme.of(
+                  context,
+                ).textTheme.labelLarge?.copyWith(fontSize: 13),
+              ),
+              icon: const Icon(Icons.people_outline, size: 16),
               label: const Text('关注的主播'),
             ),
           ],
@@ -2284,7 +2296,7 @@ class _ListeningPageState extends State<ListeningPage>
                 },
                 decoration: InputDecoration(
                   hintText: '搜索收听内容',
-                  prefixIcon: const Icon(Icons.search_rounded),
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
                   suffixIcon: _search.text.isEmpty
                       ? null
                       : IconButton(
@@ -2304,7 +2316,8 @@ class _ListeningPageState extends State<ListeningPage>
             const SizedBox(width: 8),
             IconButton(
               tooltip: '刷新收听列表',
-              icon: const Icon(Icons.refresh_rounded),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.refresh_rounded, size: 22),
               onPressed: !_signedIn
                   ? null
                   : () {
@@ -2321,7 +2334,7 @@ class _ListeningPageState extends State<ListeningPage>
             720 * MediaQuery.textScalerOf(context).scale(14) / 14) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [title, const SizedBox(height: 16), search],
+            children: [title, const SizedBox(height: 10), search],
           );
         }
         return Row(
@@ -2357,9 +2370,9 @@ class _ListeningPageState extends State<ListeningPage>
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
                     MediaQuery.sizeOf(context).width < 320 ? 8 : 16,
+                    4,
                     8,
-                    8,
-                    8,
+                    4,
                   ),
                   child: _libraryHeader(),
                 ),

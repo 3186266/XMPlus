@@ -56,7 +56,7 @@ xcode-select -p && flutter --version && pod --version
 # 2) 把本包的 tool/ 和 .github/ 放进仓库根目录后：
 cd /path/to/XMPlus
 bash tool/ios/prepare_ios.sh          # 生成 ios/ + 全部补丁 + pub get
-bash tool/ios/build_ipa.sh            # 编译 + 打包未签名 IPA
+bash tool/ios/build_ipa.sh            # flutter --config-only + xcodebuild + 打包未签名 IPA
 # 产物：build/ipa/XMPlus-1.2.6-ios-unsigned.ipa
 ```
 
@@ -99,6 +99,21 @@ flutter build ipa --release --export-method development
 4. `lib/services/audio_driver.dart` — `_audioSession()`：iOS 改用 playback 类别（`AudioSessionConfiguration.music()`），否则后台被掐；Android 保持语音优化配置。
 5. 同上文件 — `_play()`：原实现只在 Android `setActive(true)`，iOS 会因会话未激活而无声；改为 iOS 也激活，但拿不到焦点时不阻断播放。
 
+### 3.4 pub 缓存补丁（`tool/ios/pub_patches.py`，已在 CI 实测必要）
+
+| 包 | 问题 | 处理 |
+|---|---|---|
+| `device_info_plus 13.3.0` | 插件源码调用 `isiOSAppOnVision`（`@available(iOS 26.1)`），Xcode 16.4 / iOS 18 SDK 无该 selector → `ARC Semantic Issue` | 删掉该 `@available(iOS 26.1)` 分支，值恒为 NO |
+| `nativeapi 0.5.10` | `run_native_app.dart` 使用 Dart 3.13 实验 VM API `Isolate.create` / `runEventLoopSync`，Dart 3.14 已移除 → `Target kernel_snapshot_program failed` | 把 `runNativeApp()` 函数体换成 `throw UnsupportedError`（Flutter 应用不会调用该入口） |
+
+### 3.5 为什么不直接用 `flutter build ios --no-codesign`
+
+Flutter 3.50 在无签名证书的机器上会卡在 "requires a selected Development Team" / "No valid code signing certificates"，并把 `build/ios/iphoneos` 清空。所以 `build_ipa.sh` 改为三步：
+
+1. `flutter build ios --release --config-only --no-codesign`（只生成 xcconfig / Pods）
+2. `xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios_dd CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build`
+3. `Payload/Runner.app` → zip 成 IPA
+
 审阅/回滚：
 
 ```bash
@@ -139,6 +154,8 @@ git diff lib/                                # 看改动（约 +42 行）
 | 真机启动闪退（音频相关） | 用 `PATCH_AUDIO=0` 重跑，先确认是音频会话补丁导致 |
 | 装不上 / 提示签名无效 | 未签名包必须自行重签；确认设备已信任证书 |
 | 构建失败在 `sentry` 相关步骤 | 确认 `pubspec.yaml` 里已无 `sentry:` 块（脚本会自动删） |
+| `ARC Semantic Issue ... isiOSAppOnVision` | `pub_patches.py` 未生效：确认它在 `flutter pub get` 之后执行（顺序不能反） |
+| `Member not found: 'Isolate.create'` | 同上，`nativeapi` 桩化补丁未生效 |
 
 ---
 

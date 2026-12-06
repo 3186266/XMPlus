@@ -37,10 +37,10 @@ class AppTabButton extends StatelessWidget {
           onPressed: onPressed,
           style:
               TextButton.styleFrom(
-                minimumSize: const Size(48, 48),
+                minimumSize: const Size(44, 40),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
+                  horizontal: 12,
+                  vertical: 6,
                 ),
                 foregroundColor: selected
                     ? colors.primary
@@ -104,7 +104,7 @@ class AppTabButton extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               SizedBox(
                 width: 22,
                 height: 3,

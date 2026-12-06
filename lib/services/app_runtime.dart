@@ -529,6 +529,8 @@ class AppRuntime extends ChangeNotifier {
     final parent = Platform.isAndroid
         ? await getExternalStorageDirectory() ??
               await getApplicationSupportDirectory()
+        : Platform.isIOS
+        ? await getApplicationDocumentsDirectory() // [ios-patch] iOS 无 Downloads 目录，落到 Documents
         : await getDownloadsDirectory() ??
               await getApplicationDocumentsDirectory();
     final directory = await Directory(p.join(parent.path, 'XMPlus'))
