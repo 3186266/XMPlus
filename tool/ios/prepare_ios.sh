@@ -197,6 +197,16 @@ print("AppFrameworkInfo.plist patched")
 PYEOF
 fi
 
+# ------------------------------------- 5.2 AppDelegate（媒体控制 / 通知授权）---
+# Flutter 模板的 AppDelegate 只有 register 插件，这里换成带通知授权通道的版本；
+# 系统媒体控制本身由 audio_service 插件的 MPRemoteCommandCenter 负责。
+if [ -f "$HERE/ios_assets/AppDelegate.swift" ] && [ -d ios/Runner ]; then
+  say "写入 AppDelegate.swift（通知授权通道）"
+  cp "$HERE/ios_assets/AppDelegate.swift" ios/Runner/AppDelegate.swift
+else
+  die "缺少 ios_assets/AppDelegate.swift，无法接入通知授权"
+fi
+
 # ------------------------------------------------------------- 6. 应用图标 ---
 ICON_SRC="$HERE/ios_assets/AppIcon.appiconset"
 ICON_DST="ios/Runner/Assets.xcassets/AppIcon.appiconset"

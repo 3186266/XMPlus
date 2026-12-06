@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -16,6 +17,7 @@ import 'account_service.dart';
 import 'close_sequence.dart';
 import 'album_cache.dart';
 import 'android_background_service.dart';
+import 'android_platform.dart';
 import 'auto_download_service.dart';
 import 'usage_ledger.dart';
 import '../models/xmly_models.dart';
@@ -302,6 +304,28 @@ class AppRuntime extends ChangeNotifier {
     });
   }
 
+  /// [media-patch] 通知权限请求失败不影响播放，只是没有通知栏播控卡片。
+  Future<void> _requestNotifications() async {
+    try {
+      final granted = await AndroidPlatform.requestNotifications();
+      AppLog.instance.write(
+        AppLogLevel.info,
+        'runtime',
+        '通知权限已授权: $granted',
+      );
+    } on MissingPluginException {
+      // 平台未实现（Linux/Windows），忽略。
+    } catch (failure, stack) {
+      AppLog.instance.write(
+        AppLogLevel.warning,
+        'runtime',
+        '请求通知权限失败',
+        error: failure,
+        stackTrace: stack,
+      );
+    }
+  }
+
   Future<void> _loadServices() async {
     AppLog.instance.trace(
       "lib/services/app_runtime.dart::AppRuntime._loadServices",
@@ -320,20 +344,38 @@ class AppRuntime extends ChangeNotifier {
       _cachedDownloadStates[task.id] = task.state;
     }
     await player.load();
-    if (Platform.isAndroid || Platform.isWindows) {
-      _systemMedia = await SystemMediaService.start(
-        player: player,
-        albumCache: albumCache,
-        commandsAllowed: () {
-          AppLog.instance.trace(
-            "lib/services/app_runtime.dart::AppRuntime._loadServices.closure#1",
-          );
-          return !closing &&
-              !_closed &&
-              !restoringBackup &&
-              !restoreNeedsReload;
-        },
-      );
+    if (Platform.isAndroid || Platform.isIOS) {
+      unawaited(_requestNotifications());
+    }
+    if (Platform.isAndroid || Platform.isWindows || Platform.isIOS) {
+      try {
+        _systemMedia = await SystemMediaService.start(
+          player: player,
+          albumCache: albumCache,
+          commandsAllowed: () {
+            AppLog.instance.trace(
+              "lib/services/app_runtime.dart::AppRuntime._loadServices.closure#1",
+            );
+            return !closing &&
+                !_closed &&
+                !restoringBackup &&
+                !restoreNeedsReload;
+          },
+        );
+      } catch (failure, stack) {
+        // [media-patch] iOS 的系统媒体控制属于增强能力：接入失败只降级，
+        // 绝不能拖垮应用启动（Android/Windows 的异常仍按原路径处理才合适，
+        // 所以这里仅对 iOS 吞掉异常，其它平台重新抛出）。
+        _systemMedia = null;
+        AppLog.instance.write(
+          AppLogLevel.warning,
+          'runtime',
+          '系统媒体控制启动失败，应用内播放不受影响',
+          error: failure,
+          stackTrace: stack,
+        );
+        if (!Platform.isIOS) rethrow;
+      }
     }
     _playerChanges = player.changes.listen((_) {
       AppLog.instance.trace(

@@ -34,8 +34,10 @@ class SystemMediaService extends BaseAudioHandler {
         "lib/services/system_media_service.dart::SystemMediaService.start.closure#1",
       );
 
-      if (!Platform.isAndroid && !Platform.isWindows) {
-        throw UnsupportedError('系统媒体控制仅支持 Android 和 Windows');
+      // [media-patch] iOS 也接入系统媒体控制：控制中心 / 锁屏 / AirPods 线控
+      // 走 audio_service 的 MPRemoteCommandCenter + MPNowPlayingInfoCenter。
+      if (!Platform.isAndroid && !Platform.isWindows && !Platform.isIOS) {
+        throw UnsupportedError('系统媒体控制仅支持 Android、iOS 和 Windows');
       }
       if (Platform.isWindows) WindowsAudioServicePlatform.registerWith();
       final handler = SystemMediaService._(player, albumCache, commandsAllowed);
@@ -342,6 +344,11 @@ class SystemMediaService extends BaseAudioHandler {
             artUri: cached?.coverPath == null
                 ? null
                 : Uri.file(cached!.coverPath!),
+            // [media-patch] iOS 的 audio_service 只认 extras['artCacheFile'] 里的
+            // 本地绝对路径来渲染锁屏/控制中心封面，artUri 在 iOS 侧会被忽略。
+            extras: cached?.coverPath == null
+                ? null
+                : {'artCacheFile': cached!.coverPath!},
           ),
         );
       }

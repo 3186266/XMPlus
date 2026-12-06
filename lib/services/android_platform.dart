@@ -122,6 +122,21 @@ class AndroidPlatform {
     });
   }
 
+  /// [media-patch] 请求通知权限：Android 13+ 的 POST_NOTIFICATIONS、iOS 的
+  /// UNUserNotificationCenter 授权。任一缺失都会让系统丢弃播放卡片，于是
+  /// 通知栏 / 控制中心看不到播放控制。返回值只代表「已授权」。
+  static Future<bool> requestNotifications() {
+    AppLog.instance.trace(
+      "lib/services/android_platform.dart::AndroidPlatform.requestNotifications",
+    );
+    return AppLog.instance.runWithErrorScope(() async {
+      AppLog.instance.trace(
+        "lib/services/android_platform.dart::AndroidPlatform.requestNotifications.closure#1",
+      );
+      return await _invoke<bool>('requestNotifications') ?? false;
+    });
+  }
+
   static Future<T?> _invoke<T>(
     String method, [
     Map<String, Object?>? arguments,

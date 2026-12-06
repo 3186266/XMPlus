@@ -114,6 +114,19 @@ Flutter 3.50 在无签名证书的机器上会卡在 "requires a selected Develo
 2. `xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/ios_dd CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build`
 3. `Payload/Runner.app` → zip 成 IPA
 
+### 3.6 系统媒体控制 + 通知权限（媒体卡片不出现的根因）
+
+| 层 | 改动 | 为什么 |
+|---|---|---|
+| Dart 平台准入 | `SystemMediaService.start` 的守卫放行 `Platform.isIOS` | 原来硬限制 Android/Windows，iOS 直接抛 `UnsupportedError`，控制中心/锁屏永远没有播控卡片 |
+| 音频会话 | `_releaseFocus` 在 iOS 上暂停不再 `setActive(false)`（仅 close 强制释放） | 一暂停就 deactivate，控制中心的播放按钮会随会话消失，等于「系统识别不到这个 App」 |
+| 锁屏封面 | `MediaItem` 增加 `extras: {'artCacheFile': <本地封面绝对路径>}` | audio_service 的 iOS 端只读 `extras.artCacheFile`，`artUri` 在 iOS 被忽略，封面因此空白 |
+| 原生插件 | `pub_patches.py` 把 `AudioServicePlugin.m` 里 `#if TARGET_OS_OSX` 的 `MPNowPlayingInfoCenter.playbackState` 分支扩到 iOS | 上游只在 macOS 分支设置该值；iOS 13+ 缺 `playbackState` 时 Now Playing 卡片不会出现 |
+| 通知授权 | 新增 `tool/ios/ios_assets/AppDelegate.swift`，注册 `teikengstudio.xmplus/platform` 的 `requestNotifications` | iOS 若不发起授权请求，App 在「设置 → 通知」里根本不出现，也就谈不上通知栏权限 |
+| Android 同步 | `MainActivity.kt` 增加 `requestNotifications`（Android 13+ `POST_NOTIFICATIONS` 运行时申请） | 清单里虽已声明，但 targetSdk ≥ 33 不运行时申请会被静默忽略，媒体通知同样不显示 |
+
+对应 Dart 侧补丁在仓库根目录 `media_patches.py`（11 条，幂等，支持 `--check` / `--revert`），执行顺序：先 `flutter pub get` 再 `pub_patches.py`，最后 `pod install`，这样 CocoaPods 才会用到打过补丁的插件源码。
+
 审阅/回滚：
 
 ```bash

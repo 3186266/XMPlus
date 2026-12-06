@@ -105,7 +105,7 @@ class MediaKitAudioDriver implements AudioDriver {
         _subscriptions.removeLast();
       }
     },
-    _releaseFocus,
+    () => _releaseFocus(force: true),
     () async {
       AppLog.instance.trace(
         "lib/services/audio_driver.dart::MediaKitAudioDriver._closeSteps.closure#3",
@@ -441,11 +441,15 @@ class MediaKitAudioDriver implements AudioDriver {
     }
   }
 
-  Future<void> _releaseFocus() async {
+  Future<void> _releaseFocus({bool force = false}) async {
     AppLog.instance.trace(
       "lib/services/audio_driver.dart::MediaKitAudioDriver._releaseFocus",
     );
 
+    // [media-patch] iOS 暂停时不能 deactivate AVAudioSession，否则控制中心/锁屏
+    // 的播放控件会跟着会话一起消失（表现为「系统播放器识别不到这个软件」）。
+    // 只有真正关闭播放器（close）才强制释放。
+    if (Platform.isIOS && !force) return;
     await _session?.setActive(false);
   }
 

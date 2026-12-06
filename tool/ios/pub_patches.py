@@ -90,9 +90,46 @@ def patch_nativeapi() -> str:
     return "nativeapi: " + "; ".join(msgs)
 
 
+# --------------------------------------------------------------- audio_service
+# audio_service 0.18.19 的 AudioServicePlugin.m 只在 macOS 分支设置
+# MPNowPlayingInfoCenter.playbackState；iOS 13+ 若缺这个值，控制中心/锁屏的
+# Now Playing 卡片不会出现，表现就是「系统播放器识别不到这个 App」。
+PLAYBACK_STATE_OLD = (
+    "#if TARGET_OS_OSX\n"
+    "    if (@available(iOS 13.0, macOS 10.12.2, *)) {\n"
+    "        center.playbackState ="
+)
+PLAYBACK_STATE_NEW = (
+    "#if TARGET_OS_OSX || TARGET_OS_IPHONE\n"
+    "    if (@available(iOS 13.0, macOS 10.12.2, *)) {\n"
+    "        center.playbackState ="
+)
+
+
+def patch_audio_service() -> str:
+    files = hosted("audio_service-*/darwin/audio_service/Sources/"
+                   "audio_service/AudioServicePlugin.m")
+    if not files:
+        return "audio_service: 未找到插件源码，跳过"
+    msgs = []
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        if PLAYBACK_STATE_OLD not in text:
+            msgs.append(f"{f.parent.parent.parent.parent.parent.name}: 无需补丁/已打过")
+            continue
+        if "TARGET_OS_OSX || TARGET_OS_IPHONE" in text:
+            msgs.append(f"{f.name}: 已打过")
+            continue
+        f.write_text(text.replace(PLAYBACK_STATE_OLD, PLAYBACK_STATE_NEW, 1),
+                     encoding="utf-8")
+        msgs.append(f"{f.name}: iOS 也设置 playbackState")
+    return "audio_service: " + "; ".join(msgs)
+
+
 PATCHES = [
     ("device_info_plus", patch_device_info_plus),
     ("nativeapi", patch_nativeapi),
+    ("audio_service", patch_audio_service),
 ]
 
 
