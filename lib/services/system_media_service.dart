@@ -169,6 +169,27 @@ class SystemMediaService extends BaseAudioHandler {
     );
   }
 
+  /// 锁屏 / 通知栏封面：本地封面文件可直接解码（离线可用），否则退回公开
+  /// CDN 封面交给 audio_service 缓存。播放地址、带签名的链接一律不进入系统
+  /// 媒体信息；没有可靠封面时返回 null，让系统显示默认占位而不是残留旧封面。
+  static Uri? _artworkUri(String? localPath, Uri? remoteCover) {
+    AppLog.instance.trace(
+      "lib/services/system_media_service.dart::SystemMediaService._artworkUri",
+    );
+
+    if (localPath != null && localPath.isNotEmpty) {
+      final file = File(localPath);
+      if (file.existsSync()) return Uri.file(file.path);
+    }
+    if (remoteCover == null || remoteCover.userInfo.isNotEmpty) return null;
+    final scheme = remoteCover.scheme.toLowerCase();
+    if ((scheme != 'http' && scheme != 'https') || remoteCover.host.isEmpty) {
+      return null;
+    }
+    // 混合内容 / ATS：统一走 https。
+    return scheme == 'http' ? remoteCover.replace(scheme: 'https') : remoteCover;
+  }
+
   Future<void> _platformError(Object failure, [StackTrace? sourceStack]) {
     AppLog.instance.trace(
       "lib/services/system_media_service.dart::SystemMediaService._platformError",
@@ -306,7 +327,12 @@ class SystemMediaService extends BaseAudioHandler {
     final cached = active && track.albumId.isNotEmpty
         ? _albumCache[track.albumId]
         : null;
-    final metadataKey = (active ? track : null, cached, duration);
+    // [artwork-patch] 系统媒体卡片（锁屏 / 控制中心 / 通知栏）的封面来源：
+    // 本地已下载封面优先，其次退回章节或专辑的公开 CDN 封面。
+    final artwork = active
+        ? _artworkUri(cached?.coverPath, cached?.album.coverUrl ?? track.coverUrl)
+        : null;
+    final metadataKey = (active ? track : null, cached, duration, artwork);
     if (_metadataKey != metadataKey) {
       _metadataKey = metadataKey;
       if (!active) {
@@ -332,8 +358,10 @@ class SystemMediaService extends BaseAudioHandler {
             : observed?.album.isNotEmpty == true
             ? observed!.album
             : cached?.album.title ?? '';
-        // AlbumCache has already validated this local image. Never fetch artwork
-        // or private playback URLs here; null also clears the previous cover.
+        // [artwork-patch] artUri 必须始终有值：audio_service 的原生插件在
+        // artUri 为空时整段跳过封面处理（extras 里的 artCacheFile 一并被忽略），
+        // 系统卡片就只剩一个空白占位方块。本地文件顺带给出 artCacheFile 供
+        // 原生直接解码；远程地址则由 audio_service 下载缓存后再传给原生。
         mediaItem.add(
           MediaItem(
             id: track.id,
@@ -341,14 +369,10 @@ class SystemMediaService extends BaseAudioHandler {
             artist: artist,
             album: album,
             duration: duration,
-            artUri: cached?.coverPath == null
-                ? null
-                : Uri.file(cached!.coverPath!),
-            // [media-patch] iOS 的 audio_service 只认 extras['artCacheFile'] 里的
-            // 本地绝对路径来渲染锁屏/控制中心封面，artUri 在 iOS 侧会被忽略。
-            extras: cached?.coverPath == null
-                ? null
-                : {'artCacheFile': cached!.coverPath!},
+            artUri: artwork,
+            extras: artwork != null && artwork.scheme == 'file'
+                ? {'artCacheFile': artwork.toFilePath()}
+                : null,
           ),
         );
       }
