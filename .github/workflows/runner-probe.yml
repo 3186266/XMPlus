@@ -1,8 +1,0 @@
-name: runner-probe
-on:
-  workflow_dispatch:
-jobs:
-  mi:
-    runs-on: macos-15-intel
-    steps:
-      - run: sw_vers
