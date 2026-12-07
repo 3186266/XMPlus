@@ -36,8 +36,10 @@ concurrency:
 jobs:
   build:
     name: Build unsigned IPA
-    runs-on: macos-15
-    timeout-minutes: 120
+    # arm64 的 macos-15 池在 2026-12-07 长时间无空位（排队 15 分钟即被取消），
+    # Intel 池（macos-15-intel）仍有容量，产物同样是 iphoneos/arm64 设备二进制。
+    runs-on: macos-15-intel
+    timeout-minutes: 180
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,7 +51,7 @@ jobs:
         with:
           channel: stable
           flutter-version: ${{ inputs.flutter_version }}
-          architecture: arm64
+          architecture: x64
           cache: true
 
       - name: Toolchain info
