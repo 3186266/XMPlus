@@ -3069,6 +3069,8 @@ class PlayerService {
     if (_closed || _source == null || !playing || !buffering) {
       _stallSince = 0;
       _stallKicks = 0;
+      // 提示只在真正卡住期间有效：恢复后自动撤掉，避免红字一直挂着。
+      if (error == '播放卡住了，请重试或切换到下一集') error = null;
       return;
     }
     final now = _clock().millisecondsSinceEpoch;
