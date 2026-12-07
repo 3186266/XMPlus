@@ -92,6 +92,8 @@ class MediaKitAudioDriver implements AudioDriver {
       );
 
       _closed = true;
+      _positionTrailing?.cancel();
+      _positionTrailing = null;
       _cancelResume();
       await _commands;
     },
@@ -127,6 +129,9 @@ class MediaKitAudioDriver implements AudioDriver {
   // Native state can still be playing while a pause/open command is queued.
   // Focus callbacks must respect the requested state from command admission.
   bool _playRequested = false;
+  final Stopwatch _positionClock = Stopwatch()..start();
+  Timer? _positionTrailing;
+  int _lastPositionEmitAt = 0;
   @override
   Stream<AudioSnapshot> get snapshots {
     AppLog.instance.trace(
@@ -193,6 +198,21 @@ class MediaKitAudioDriver implements AudioDriver {
         AppLog.instance.trace(
           "lib/services/audio_driver.dart::MediaKitAudioDriver._create.closure#3",
         );
+        // 位置事件限流：上游可能 25ms 一次，全量透传会把命令队列顶住，
+        // 用户点暂停/切集要排在一堆观察任务后面，表现为「卡住不动」。
+        final now = _positionClock.elapsedMilliseconds;
+        final wait = 250 - (now - _lastPositionEmitAt);
+        if (wait > 0) {
+          _positionTrailing ??= Timer(
+            Duration(milliseconds: wait),
+            () {
+              _positionTrailing = null;
+              _emit();
+            },
+          );
+          return;
+        }
+        _lastPositionEmitAt = now;
         _emit();
       }),
       player.stream.duration.listen((_) {
@@ -301,7 +321,11 @@ class MediaKitAudioDriver implements AudioDriver {
       "lib/services/audio_driver.dart::MediaKitAudioDriver._run",
     );
 
-    if (!Platform.isAndroid) return _perform(operation, action, arguments);
+    // 串行化必须覆盖 iOS：close() 里的 dispose 与在飞的 open() 并发时，
+    // mpv 正在 loadfile 的上下文中被释放，是线上「播着播着闪退」的主要来源。
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      return _perform(operation, action, arguments);
+    }
     final result = _commands.then((_) async {
       AppLog.instance.trace(
         "lib/services/audio_driver.dart::MediaKitAudioDriver._run.closure#1",
@@ -519,13 +543,16 @@ class MediaKitAudioDriver implements AudioDriver {
           await player.stop();
           await _releaseFocus();
           _epoch = epoch;
-          if (localUri.scheme == 'http') {
-            // The local cache owns upstream timeouts/retries. mpv's default
-            // five-second timeout must not abort buffering before it finishes.
-            await (player.platform as NativePlayer).setProperty(
-              'network-timeout',
-              '0',
-            );
+          final native = player.platform;
+          if (native is NativePlayer) {
+            // mpv 默认预读 150MiB，音频用不到，压到 32MiB 显著降低常驻内存。
+            await native.setProperty('demuxer-max-bytes', '33554432');
+            await native.setProperty('demuxer-max-back-bytes', '8388608');
+            if (localUri.scheme == 'http') {
+              // 本地代理负责重试，但上游彻底没数据时必须让 mpv 自己报错，
+              // 设成 0 会让播放无限期停在同一帧（用户看到的「卡住」）。
+              await native.setProperty('network-timeout', '45');
+            }
           }
           // open completes before mpv finishes loading. Media.start is applied
           // by its load hook; an immediate standalone seek can be lost.

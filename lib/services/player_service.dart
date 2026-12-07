@@ -263,6 +263,13 @@ class PlayerService {
   int _seekRevision = 0;
   int? _cloudResumeEpoch;
   int _playbackRecoveryRevision = 0;
+  final Stopwatch _notifyClock = Stopwatch()..start();
+  Timer? _notifyTrailing;
+  int _lastNotifyAt = 0;
+  String _lastNotifyKey = '';
+  int _stallSince = 0;
+  int _stallKicks = 0;
+  int _lastStallKick = 0;
 
   Stream<void> get changes {
     AppLog.instance.trace(
@@ -438,7 +445,44 @@ class PlayerService {
       "lib/services/player_service.dart::PlayerService._notify",
     );
 
-    if (!_changes.isClosed) _changes.add(null);
+    if (_changes.isClosed) return;
+    // notify-coalesce：mpv 的 time-pos 每 25~100ms 就来一次，原来每个快照都
+    // notifyListeners，播放页/我的收听/迷你条会以 10~40Hz 全量重建，主线程被
+    // 持续占满，表现就是进度条一顿一顿、点按钮要等、严重时被 iOS 看门狗杀掉。
+    // 结构状态（播放/缓冲/曲目/时长/倍速/错误）立即通知，纯位置变化做 250ms 合并。
+    final key = _notifyKeyOf();
+    final now = _notifyClock.elapsedMilliseconds;
+    if (key == _lastNotifyKey && now - _lastNotifyAt < 250) {
+      _notifyTrailing ??= Timer(
+        Duration(milliseconds: 250 - (now - _lastNotifyAt)),
+        () {
+          _notifyTrailing = null;
+          _flushNotify();
+        },
+      );
+      return;
+    }
+    _lastNotifyKey = key;
+    _flushNotify();
+  }
+
+  String _notifyKeyOf() => [
+    _epoch,
+    playing,
+    buffering,
+    current?.id ?? '',
+    duration.round(),
+    rate,
+    error != null,
+    status != null,
+    _loading,
+    _seekRevision,
+  ].join('|');
+
+  void _flushNotify() {
+    if (_changes.isClosed) return;
+    _lastNotifyAt = _notifyClock.elapsedMilliseconds;
+    _changes.add(null);
   }
 
   void _setPlaying(bool value) {
@@ -3017,6 +3061,47 @@ class PlayerService {
     await _commands.synchronized(_tick);
   }
 
+  /// stall-watch：本地代理偶发不吐数据时，mpv 会安静地停在 buffering，
+  /// 位置事件也跟着停，界面上就是「卡住不动」。这里每秒巡检一次：
+  /// 25s 没进展就在原位置 seek 一次把取流重新拉起来，60s 还不动就明确报错，
+  /// 让用户看到可操作的提示，而不是无限转圈最后被系统杀掉。
+  void _watchStall() {
+    if (_closed || _source == null || !playing || !buffering) {
+      _stallSince = 0;
+      _stallKicks = 0;
+      return;
+    }
+    final now = _clock().millisecondsSinceEpoch;
+    if (_stallSince == 0) {
+      _stallSince = now;
+      return;
+    }
+    final stalled = now - _stallSince;
+    if (stalled >= 60000 && _stallKicks >= 2) {
+      _stallSince = 0;
+      _stallKicks = 0;
+      error = '播放卡住了，请重试或切换到下一集';
+      AppLog.instance.write(
+        AppLogLevel.warning,
+        'player',
+        'Playback stalled and gave up',
+        data: {'trackId': current?.id, 'epoch': _epoch, 'position': position},
+      );
+      return;
+    }
+    if (stalled >= 25000 && _stallKicks < 2 && now - _lastStallKick > 20000) {
+      _lastStallKick = now;
+      _stallKicks += 1;
+      final resume = position;
+      _background(() async {
+        AppLog.instance.trace(
+          "lib/services/player_service.dart::PlayerService._watchStall.kick",
+        );
+        await _driver.seek(resume);
+      });
+    }
+  }
+
   Future<void> _tick() async {
     AppLog.instance.trace(
       "lib/services/player_service.dart::PlayerService._tick",
@@ -3029,6 +3114,7 @@ class PlayerService {
       return;
     }
     if (_source != null) {
+      _watchStall();
       if (!_source!.supportsRanges) status = '此音频暂不支持快速跳转，跳转时可能需要等待';
       await ledger.sampleCurrentState();
       if (_actual && _clock().millisecondsSinceEpoch - _savedAt >= 5000) {
@@ -4256,6 +4342,8 @@ class PlayerService {
 
         if (!quiesced) await quiesce();
         _timer?.cancel();
+        _notifyTrailing?.cancel();
+        _notifyTrailing = null;
         await _official.close();
         _closed = true;
       },

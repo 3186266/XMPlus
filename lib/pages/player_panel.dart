@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -1774,13 +1775,19 @@ class _PlayerPanelState extends State<PlayerPanel> {
     );
   }
 
-  Widget _cover(String? url, double size, {bool small = false}) {
+  Widget _cover(
+    String? url,
+    double size, {
+    bool small = false,
+    String? localPath,
+  }) {
     AppLog.instance.trace(
       "lib/pages/player_panel.dart::_PlayerPanelState._cover",
     );
 
     final colors = Theme.of(context).colorScheme;
-    final fallback = ColoredBox(
+    final radius = BorderRadius.circular(small ? 10 : 24);
+    Widget fallback() => ColoredBox(
       color: colors.surfaceContainerHighest,
       child: Center(
         child: Icon(
@@ -1790,23 +1797,81 @@ class _PlayerPanelState extends State<PlayerPanel> {
         ),
       ),
     );
+
+    // cover-resize-patch：按「逻辑尺寸 × DPR」解码。原图常见 1000px 以上，
+    // 整幅解码单张就要 4MB+，几十张叠加会被 iOS 因内存压力杀掉进程。
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final pixels = math.max(1, (size * dpr).round());
+    final networkUrl = url != null && url.isNotEmpty ? url : null;
+    final cachedPath = localPath != null && localPath.isNotEmpty
+        ? localPath
+        : null;
+    ImageProvider? provider;
+    if (networkUrl != null) {
+      provider = ResizeImage(
+        LoggedNetworkImage(networkUrl),
+        width: pixels,
+        height: pixels,
+        allowUpscaling: false,
+      );
+    } else if (cachedPath != null) {
+      provider = ResizeImage(
+        FileImage(File(cachedPath)),
+        width: pixels,
+        height: pixels,
+        allowUpscaling: false,
+      );
+    }
+
+    Widget localImage() => Image(
+      image: ResizeImage(
+        FileImage(File(cachedPath!)),
+        width: pixels,
+        height: pixels,
+        allowUpscaling: false,
+      ),
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => fallback(),
+    );
+
+    Widget image(ImageProvider source) => Image(
+      image: source,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) {
+        AppLog.instance.trace(
+          "lib/pages/player_panel.dart::_PlayerPanelState._cover.closure#1",
+        );
+        // 在线封面拿不到时退回专辑缓存里的本地封面，国内 CDN 抖动很常见。
+        if (cachedPath != null) return localImage();
+        return fallback();
+      },
+    );
+
     return ExcludeSemantics(
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(small ? 10 : 24),
-        child: SizedBox.square(
-          dimension: size,
-          child: url == null || url.isEmpty
-              ? fallback
-              : Image(
-                  image: LoggedNetworkImage(url),
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) {
-                    AppLog.instance.trace(
-                      "lib/pages/player_panel.dart::_PlayerPanelState._cover.closure#1",
-                    );
-                    return fallback;
-                  },
-                ),
+      child: SizedBox.square(
+        dimension: size,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            boxShadow: small
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.24),
+                      blurRadius: 18,
+                      spreadRadius: -4,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: provider == null
+                ? (cachedPath != null ? localImage() : fallback())
+                : image(provider!),
+          ),
         ),
       ),
     );
@@ -1887,6 +1952,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
                 unawaited(_playPause());
               };
         final coverUrl = track?.coverUrl?.toString();
+        // 章节/队列里的曲目常常没有 coverUrl，用专辑缓存里已下载的封面兜底。
+        final localCover =
+            track == null || track.albumId.isEmpty
+            ? null
+            : _runtime.albumCache[track.albumId]?.coverPath;
         final compact = MediaQuery.sizeOf(context).width < 400;
         final widePlayer = MediaQuery.sizeOf(context).width >= 920;
         Widget playControl({
@@ -1920,7 +1990,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
                             _RotatingPlayerCover(
                               key: ValueKey(track!.id),
                               playing: player.playing,
-                              child: _cover(coverUrl, size - 8, small: true),
+                              child: _cover(
+                                coverUrl,
+                                size - 8,
+                                small: true,
+                                localPath: localCover,
+                              ),
                             ),
                             const ColoredBox(color: Color(0x55000000)),
                           ],
@@ -2116,7 +2191,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
                         if (showProgress) ...[
                           _PlayerExpandTarget(
                             onTap: widget.onExpand ?? _expand,
-                            child: _cover(coverUrl, 40, small: true),
+                            child: _cover(
+                              coverUrl,
+                              40,
+                              small: true,
+                              localPath: localCover,
+                            ),
                           ),
                           const SizedBox(width: 8),
                         ],
@@ -2216,10 +2296,13 @@ class _PlayerPanelState extends State<PlayerPanel> {
                           padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
                           child: Row(
                             children: [
-                              if (!compact) ...[
-                                _cover(coverUrl, 40, small: true),
-                                const SizedBox(width: 12),
-                              ],
+                              _cover(
+                                coverUrl,
+                                40,
+                                small: true,
+                                localPath: localCover,
+                              ),
+                              const SizedBox(width: 10),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2682,17 +2765,23 @@ class _PlayerPanelState extends State<PlayerPanel> {
                             );
                             final textHeight = MediaQuery.textScalerOf(context)
                                 .scale(56);
-                            final coverSize = math.min(
-                              widePlayer ? 260.0 : 280.0,
+                            // 上下控件高度是固定的，封面吃掉剩余空间：给一个
+                            // 下限保证小屏也能看到封面，上限避免大屏顶开布局。
+                            final coverCap = widePlayer
+                                ? 300.0
+                                : (compact ? 220.0 : 268.0);
+                            final coverFloor = compact ? 88.0 : 140.0;
+                            final reserved = compact ? 372.0 : 452.0;
+                            final room =
+                                constraints.maxHeight -
+                                reserved -
+                                textHeight -
+                                (sleep == null ? 0 : 48);
+                            final coverSize = math.max(
+                              coverFloor,
                               math.min(
-                                constraints.maxWidth - 64,
-                                math.max(
-                                  120.0,
-                                  constraints.maxHeight -
-                                      480 -
-                                      textHeight -
-                                      (sleep == null ? 0 : 48),
-                                ),
+                                coverCap,
+                                math.min(constraints.maxWidth - 48, room),
                               ),
                             );
                             return SingleChildScrollView(
@@ -2712,10 +2801,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
                                       children: [
                                         metadata,
                                         const SizedBox(height: 8),
-                                        if (!compact) ...[
-                                          _cover(coverUrl, coverSize),
-                                          const SizedBox(height: 8),
-                                        ],
+                                        _cover(
+                                          coverUrl,
+                                          coverSize,
+                                          localPath: localCover,
+                                        ),
+                                        const SizedBox(height: 8),
                                         controls,
                                         progress,
                                         contentActions,
@@ -2979,6 +3070,8 @@ class _RotatingPlayerCoverState extends State<_RotatingPlayerCover>
     AppLog.instance.trace(
       'lib/pages/player_panel.dart::_RotatingPlayerCoverState.build',
     );
-    return RotationTransition(turns: _rotation, child: widget.child);
+    return RepaintBoundary(
+      child: RotationTransition(turns: _rotation, child: widget.child),
+    );
   }
 }

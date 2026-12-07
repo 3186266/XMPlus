@@ -20,7 +20,11 @@ class LoggedNetworkImage extends ImageProvider<LoggedNetworkImage> {
   final double scale;
   final Map<String, String>? headers;
 
-  static final HttpClient _httpClient = HttpClient()..autoUncompress = false;
+  // 连接超时必须有：国内 CDN 偶发黑洞时，没有超时的请求会永远挂着，
+  // 表现为封面一直空白、页面一直等图。
+  static final HttpClient _httpClient = HttpClient()
+    ..autoUncompress = false
+    ..connectionTimeout = const Duration(seconds: 15);
 
   @override
   Future<LoggedNetworkImage> obtainKey(ImageConfiguration configuration) {
@@ -89,12 +93,16 @@ class LoggedNetworkImage extends ImageProvider<LoggedNetworkImage> {
       var resolved = initialUri;
       attempt.url = resolved.toString();
       attempt.started();
-      final request = await _httpClient.getUrl(resolved);
+      final request = await _httpClient
+          .getUrl(resolved)
+          .timeout(const Duration(seconds: 15));
       key.headers?.forEach(request.headers.add);
       // Keep native header/authentication forwarding while observing each hop.
       request.followRedirects = false;
       final maxRedirects = request.maxRedirects;
-      var response = await request.close();
+      var response = await request.close().timeout(
+        const Duration(seconds: 25),
+      );
       while (true) {
         attempt.status = response.statusCode;
         response.headers.forEach((name, values) {

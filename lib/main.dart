@@ -20,6 +20,10 @@ Future<void> main(List<String> arguments) async {
   AppLog.instance.trace("lib/main.dart::main");
 
   WidgetsFlutterBinding.ensureInitialized();
+  // 默认 100MB / 1000 张对手机偏高，封面与列表图很容易把水位顶满；
+  // 收紧后回收更积极，配合按显示尺寸解码可以明显压住峰值内存。
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
+  PaintingBinding.instance.imageCache.maximumSize = 320;
   String? dataDirectory;
   try {
     dataDirectory = startupDataDirectory(arguments);
