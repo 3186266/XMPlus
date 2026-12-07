@@ -6,8 +6,11 @@ import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
+import '../api/xmly_login.dart';
 import '../models/xmly_models.dart';
+import 'account_service.dart';
 import 'app_log.dart';
+import 'network_retry.dart';
 
 // Deliberately excluded from method tracing: telemetry must not trace itself.
 enum ErrorReportingStatus { unconfigured, initializing, active, failed }
@@ -80,9 +83,10 @@ Future<void> _initialize(Future<void> Function() appRunner) async {
           ..beforeSend = _beforeSend
           ..beforeSendTransaction = _beforeSendTransaction
           ..beforeSendLog = _beforeSendLog;
+        // Avoid replay's MediaCodec encoder implicated in native CCodec crashes.
         options.replay
-          ..sessionSampleRate = Platform.isAndroid ? 0.1 : 0.0
-          ..onErrorSampleRate = Platform.isAndroid ? 1.0 : 0.0;
+          ..sessionSampleRate = 0.0
+          ..onErrorSampleRate = 0.0;
         // Leave SDK default visual privacy masks unchanged.
         // Leave transport SDK-owned: on Windows it is still NoOpTransport
         // until SentryClient selects HTTP after this callback.
@@ -270,12 +274,17 @@ Future<void> _record(AppLogRecord record) async {
     return;
   try {
     final diagnostics = _diagnostics(record);
-    if (record.level.index < AppLogLevel.error.index) {
+    final expected = _isExpectedError(record.error, diagnostics);
+    final global = Zone.current[_globalErrorKey] as _GlobalError?;
+    if (record.level.index >= AppLogLevel.error.index) {
+      global?.diagnostics = diagnostics;
+    }
+    if (record.level.index < AppLogLevel.error.index || expected) {
       await Sentry.addBreadcrumb(
         Breadcrumb(
           message: record.values['message'] as String?,
           category: record.values['category'] as String?,
-          level: _level(record.level),
+          level: expected ? SentryLevel.warning : _level(record.level),
           data: diagnostics,
           timestamp: DateTime.tryParse('${record.values['timestamp']}'),
         ),
@@ -292,9 +301,7 @@ Future<void> _record(AppLogRecord record) async {
     } else {
       Sentry.logger.error(message, attributes: attributes);
     }
-    final global = Zone.current[_globalErrorKey] as _GlobalError?;
     if (global != null) {
-      global.diagnostics = diagnostics;
       return; // The official integration captures this occurrence once.
     }
     final error = record.error;
@@ -414,6 +421,45 @@ Breadcrumb? _beforeBreadcrumb(Breadcrumb? breadcrumb, Hint hint) {
   }
 }
 
+// Keep expected failures in local logs and breadcrumbs, without creating issues.
+// Missing credentials, malformed responses and TLS failures remain reportable.
+bool _isExpectedError(Object? error, Object? diagnostics) {
+  if (error is XmlyLoginError &&
+      const {31007, 31009}.contains(error.upstreamCode)) {
+    return true;
+  }
+  if (error is AccountException) {
+    return const {'missing', 'paused'}.contains(error.code);
+  }
+  if (error is XmlyException) {
+    if (const {
+      'request_cancelled',
+      'login_required',
+      'login_expired',
+      'permission_denied',
+      'content_removed',
+      'rate_limited',
+    }.contains(error.code)) {
+      return true;
+    }
+    if (!const {'network', 'uncertain', 'network_error'}.contains(error.code)) {
+      return false;
+    }
+    final operation = diagnostics is Map ? diagnostics['httpOperation'] : null;
+    if (operation is! Map || operation['omittedFailures'] != null) return false;
+    final failures = operation['failures'];
+    return failures is List &&
+        failures.isNotEmpty &&
+        failures.every(
+          (failure) => failure is Map && failure['expectedTransport'] == true,
+        );
+  }
+  if (error is TimeoutException) {
+    return diagnostics is Map && diagnostics['category'] == 'network';
+  }
+  return error != null && expectedTransportFailure(error);
+}
+
 SentryEvent? _beforeSend(SentryEvent event, Hint hint) {
   try {
     final global = Zone.current[_globalErrorKey] as _GlobalError?;
@@ -439,6 +485,7 @@ SentryEvent? _beforeSend(SentryEvent event, Hint hint) {
         event.fingerprint = fingerprint;
       }
     }
+    if (_isExpectedError(error, event.contexts['xmplus'])) return null;
     event.tags = {
       ...?event.tags,
       'platform': Platform.operatingSystem,

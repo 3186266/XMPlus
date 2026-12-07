@@ -2,8 +2,6 @@
 // (NavigationBar and NavigationRail branches), commit
 // d9e9626f1a3f89cd9ca85e18f61aaba02634e12a (GNU GPL v3).
 // Source: https://github.com/bggRGjQaUbCoE/PiliPlus
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../common/theme.dart';
@@ -55,13 +53,7 @@ class _ShellPageState extends State<ShellPage> {
 
     super.initState();
     _updates = UpdateService(widget.runtime.storage);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      AppLog.instance.trace(
-        "lib/pages/shell_page.dart::_ShellPageState.initState.closure#1",
-      );
-
-      if (mounted) unawaited(_updates.check(context));
-    });
+    // [no-update-prompt] 启动时不再检查更新，避免弹出「发现新版本」。
   }
 
   @override

@@ -60,6 +60,25 @@ bool retryableTransport(Object error) {
       error is HttpException;
 }
 
+/// Expected connectivity failures; protocol and certificate errors stay visible.
+bool expectedTransportFailure(Object error) {
+  AppLog.instance.trace(
+    'lib/services/network_retry.dart::expectedTransportFailure',
+  );
+  if (error is HttpException) {
+    return error.message.startsWith('Connection closed ');
+  }
+  if (error is DioException) {
+    if (error.type == DioExceptionType.unknown) {
+      final cause = error.error;
+      return cause != null && expectedTransportFailure(cause);
+    }
+    return error.type == DioExceptionType.cancel ||
+        error.type != DioExceptionType.badResponse && retryableTransport(error);
+  }
+  return error is SocketException || error is TimeoutException;
+}
+
 /// Parse the provider's cooldown without a policy-specific upper bound. Values
 /// beyond DateTime's range saturate only at the latest representable deadline.
 Duration? serverRetryAfter(String? value) {

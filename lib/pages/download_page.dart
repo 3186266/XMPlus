@@ -289,7 +289,7 @@ Future<void> _deleteAudioGroup(
   void Function(int bytes)? onDeleted,
 }) {
   AppLog.instance.trace("lib/pages/download_page.dart::_deleteAudioGroup");
-  return AppLog.instance.runWithErrorScope(() async {
+  return runtime.runDownloadFileAction(() async {
     AppLog.instance.trace(
       "lib/pages/download_page.dart::_deleteAudioGroup.closure#1",
     );

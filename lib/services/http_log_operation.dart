@@ -3,6 +3,7 @@ import 'dart:collection';
 
 import '../models/xmly_models.dart';
 import 'app_log.dart';
+import 'network_retry.dart';
 
 /// An awaited operation owns retries and authorization refreshes. Only its
 /// terminal failure is reported; attempt bodies remain in the local log.
@@ -89,6 +90,9 @@ class HttpLogOperation {
         'attempt': attempt,
         'kind': kind,
         'exceptionType': '${error.runtimeType}',
+        'expectedTransport':
+            (kind == 'transport' || kind == 'timeout') &&
+            expectedTransportFailure(error),
         if (status != null) 'httpStatus': status,
         if (apiCode != null) 'apiCode': apiCode,
       }),

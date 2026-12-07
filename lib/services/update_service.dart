@@ -839,6 +839,9 @@ class UpdateService extends ChangeNotifier {
     AppLog.instance.trace(
       'lib/services/update_service.dart::UpdateService.check',
     );
+    // [no-update-prompt] 应用内更新提示已关闭：自动检查直接跳过，不发版本请求、
+    // 不弹「发现新版本」；本地未签名构建也无法应用内安装。
+    if (!manual) return Future<void>.value();
     return AppLog.instance.runWithErrorScope(() async {
       AppLog.instance.trace(
         'lib/services/update_service.dart::UpdateService.check.closure#1',
