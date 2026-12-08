@@ -2,10 +2,34 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../models/xmly_models.dart';
 import 'app_log.dart';
 import 'close_sequence.dart';
+
+/// [crashfix] 播放链路上「重试就能好」的失败：不该升级成「运行出错」提示打断用户。
+///
+/// 依据 报错日志.txt：
+/// - MissingPluginException：平台没实现该方法（通道未注册 / 桌面端无此能力）；
+/// - PlatformException(560557684)：iOS AVAudioSession 被后台限制或其它 App 抢占；
+/// - XmlyException 的授权过期 / 限速 / 缓存源切换：播放层自己会重新取地址重试。
+bool isExpectedAudioFailure(Object error) {
+  if (error is MissingPluginException) return true;
+  if (error is PlatformException) return error.code == '560557684';
+  if (error is XmlyException) {
+    return const {
+      'media_unauthorized',
+      'rate_limited',
+      'cache_source_changed',
+      'cache_identity',
+      'cache_paused',
+      'cache_closed',
+    }.contains(error.code);
+  }
+  return false;
+}
 
 /// Device observations, not requested commands. Epoch rejects old-source events.
 class AudioSnapshot {
@@ -290,12 +314,15 @@ class MediaKitAudioDriver implements AudioDriver {
           );
         }
       } catch (error, stack) {
-        AppLog.instance.requestUploadPrompt();
+        // [crashfix] 预期内的失败（授权过期 / 限速 / 平台未实现 / 会话被占用）
+        // 不再弹「运行出错」，只记一条本地日志；播放层自己会降级或重试。
+        final expected = isExpectedAudioFailure(error);
+        if (!expected) AppLog.instance.requestUploadPrompt();
         if (AppLog.instance.errorWasRecorded(error)) rethrow;
         AppLog.instance.write(
-          AppLogLevel.error,
+          expected ? AppLogLevel.warning : AppLogLevel.error,
           'audio',
-          'Audio operation failed',
+          expected ? 'Audio operation degraded' : 'Audio operation failed',
           data: {
             'operation': operation,
             'epoch': _epoch,
@@ -303,7 +330,8 @@ class MediaKitAudioDriver implements AudioDriver {
           },
           error: error,
           stackTrace: stack,
-          promptUser: true,
+          promptUser: !expected,
+          localOnly: expected,
         );
         rethrow;
       }
@@ -398,12 +426,25 @@ class MediaKitAudioDriver implements AudioDriver {
 
     if (_session case final session?) return session;
     final session = await AudioSession.instance;
-    await session.configure(
-      // [ios-patch] iOS 用 playback 类别才能持续后台播放；Android 保持语音优化配置。
-      Platform.isIOS
-          ? AudioSessionConfiguration.music()
-          : const AudioSessionConfiguration.speech(),
-    );
+    try {
+      await session.configure(
+        // [ios-patch] iOS 用 playback 类别才能持续后台播放；Android 保持语音优化配置。
+        Platform.isIOS
+            ? AudioSessionConfiguration.music()
+            : const AudioSessionConfiguration.speech(),
+      );
+    } catch (failure, stack) {
+      // [crashfix] 会话配置失败（560557684 等）以前会让整条播放链失效；
+      // 现在保持系统默认会话继续，mpv 播放时会自己激活。
+      AppLog.instance.write(
+        AppLogLevel.warning,
+        'audio',
+        '音频会话配置失败，使用系统默认会话',
+        error: failure,
+        stackTrace: stack,
+        localOnly: true,
+      );
+    }
     if (_closed) return session;
     _session = session;
     _subscriptions.addAll([
@@ -474,7 +515,19 @@ class MediaKitAudioDriver implements AudioDriver {
     // 的播放控件会跟着会话一起消失（表现为「系统播放器识别不到这个软件」）。
     // 只有真正关闭播放器（close）才强制释放。
     if (Platform.isIOS && !force) return;
-    await _session?.setActive(false);
+    try {
+      await _session?.setActive(false);
+    } catch (failure, stack) {
+      // [crashfix] 关闭/释放时会话可能已被系统回收，deactivate 失败不该影响退出。
+      AppLog.instance.write(
+        AppLogLevel.warning,
+        'audio',
+        '音频会话释放失败',
+        error: failure,
+        stackTrace: stack,
+        localOnly: true,
+      );
+    }
   }
 
   Future<void> _play(int intent) async {
@@ -487,13 +540,37 @@ class MediaKitAudioDriver implements AudioDriver {
     if (Platform.isAndroid || Platform.isIOS) {
       final session = await _audioSession();
       if (!_canPlay(intent)) return;
-      final granted = await session.setActive(true);
-      // [ios-patch] iOS 上 setActive 拿不到「焦点」语义，失败不阻断播放。
-      if (!granted && Platform.isAndroid) {
-        await player.pause();
-        throw StateError('无法获取音频焦点，请稍后重试');
+      if (Platform.isIOS) {
+        // [crashfix] iOS 的 AVAudioSession.setActive 会直接抛 PlatformException
+        // (560557684 = 后台限制 / 被其它 App 占用)。原来这一抛就把整集播放打断，
+        // 还弹「运行出错」；现在重试一次，仍失败就让 mpv 自己激活会话继续播。
+        try {
+          await session.setActive(true);
+        } catch (failure, stack) {
+          AppLog.instance.write(
+            AppLogLevel.warning,
+            'audio',
+            'iOS 音频会话激活失败，降级继续播放',
+            error: failure,
+            stackTrace: stack,
+            localOnly: true,
+          );
+          try {
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+            if (_canPlay(intent)) await session.setActive(true);
+          } catch (_) {
+            // 二次失败也不再阻断：mpv 播放时会自行激活。
+          }
+        }
+        if (!_canPlay(intent)) return;
+      } else {
+        final granted = await session.setActive(true);
+        if (!granted) {
+          await player.pause();
+          throw StateError('无法获取音频焦点，请稍后重试');
+        }
+        if (!_canPlay(intent)) return;
       }
-      if (!_canPlay(intent)) return;
     }
     await player.play();
     if (Platform.isAndroid && !_canPlay(intent)) {

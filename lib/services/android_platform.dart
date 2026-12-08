@@ -179,10 +179,13 @@ class AndroidPlatform {
         }
         return result;
       } catch (error, stack) {
+        // [crashfix] 平台没实现这个方法属于预期情况（通道未注册、桌面端无此能力），
+        // 调用方本来就会降级处理；不该记成 ERROR，也不该让用户去反馈问题。
+        final missing = error is MissingPluginException;
         AppLog.instance.write(
-          AppLogLevel.error,
+          missing ? AppLogLevel.warning : AppLogLevel.error,
           'platform',
-          'MethodChannel failed',
+          missing ? 'MethodChannel not implemented' : 'MethodChannel failed',
           data: {
             'channel': targetChannel.name,
             'method': method,
@@ -190,6 +193,7 @@ class AndroidPlatform {
           },
           error: error,
           stackTrace: stack,
+          localOnly: missing,
         );
         rethrow;
       }

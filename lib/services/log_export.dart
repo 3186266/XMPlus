@@ -1,7 +1,9 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'android_platform.dart';
@@ -42,6 +44,21 @@ Future<Uri?> exportLogSession(LogSession session, {bool Function()? canStart}) {
       if (canStart?.call() == false) return null;
       if (Platform.isAndroid) {
         return await AndroidPlatform.exportLogSnapshot(snapshot, name);
+      }
+      if (Platform.isIOS) {
+        // [crashfix] 原来 iOS 直接抛「当前平台不支持日志文件导出」，用户想反馈
+        // 问题却拿不到日志。写到 Documents/logs，配合 Info.plist 的
+        // UIFileSharingEnabled，可在「文件」App → XMPlus 里直接取走。
+        final documents = await getApplicationDocumentsDirectory();
+        final directory = Directory(p.join(documents.path, 'logs'));
+        await directory.create(recursive: true);
+        final target = File(p.join(directory.path, name));
+        final buffer = BytesBuilder(copy: false);
+        await for (final chunk in snapshot.openRead()) {
+          buffer.add(chunk);
+        }
+        await target.writeAsBytes(buffer.takeBytes(), flush: true);
+        return target.uri;
       }
       if (!Platform.isWindows) throw UnsupportedError('当前平台不支持日志文件导出');
       final selected = await FilePicker.getDirectoryPath(

@@ -259,7 +259,14 @@ class _DeveloperSettingsPageState extends State<DeveloperSettingsPage> {
             session,
             canStart: _canContinueExport,
           );
-          if (destination != null && _canContinueExport()) _message('日志已导出');
+          if (destination != null && _canContinueExport()) {
+            // [crashfix] iOS 写到沙箱 Documents，用户需要知道去哪里拿。
+            _message(
+              Platform.isIOS
+                  ? '日志已保存到「文件」App → 我的 iPhone → XMPlus → logs'
+                  : '日志已导出',
+            );
+          }
         }
       } catch (error, stack) {
         if (!_canContinueExport()) return;

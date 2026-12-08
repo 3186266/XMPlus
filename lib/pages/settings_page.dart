@@ -714,6 +714,120 @@ class _AboutSettings extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             AdaptiveText(updates.versionLabel),
+            const SizedBox(height: 16),
+            _SettingsCard(
+              title: '应用更新',
+              child: Column(
+                children: [
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('启动时自动检查更新'),
+                    subtitle: const Text('不会自动下载或安装'),
+                    value: updates.autoCheck,
+                    onChanged: updates.setAutoCheck,
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.cloud_download_outlined),
+                    title: const Text('更新源'),
+                    subtitle: updates.source == UpdateSource.automatic
+                        ? const Text('优先 GitHub，连接超时切换莘应用')
+                        : null,
+                    trailing: DropdownButton<UpdateSource>(
+                      value: updates.source,
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(
+                          value: UpdateSource.automatic,
+                          child: Text('默认'),
+                        ),
+                        DropdownMenuItem(
+                          value: UpdateSource.github,
+                          child: Text('GitHub'),
+                        ),
+                        DropdownMenuItem(
+                          value: UpdateSource.xin,
+                          child: Text('莘应用'),
+                        ),
+                      ],
+                      onChanged: updates.checking
+                          ? null
+                          : (value) {
+                              AppLog.instance.trace(
+                                "lib/pages/settings_page.dart::_AboutSettings.build.closure#1.closure#1",
+                              );
+                              if (value != null) updates.setSource(value);
+                            },
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.system_update_outlined),
+                    title: Text(updates.checking ? '正在检查更新…' : '检查更新'),
+                    subtitle: Text(updates.message ?? '手动检查不受忽略版本限制'),
+                    trailing: updates.checking
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.chevron_right),
+                    onTap: updates.checking
+                        ? null
+                        : () {
+                            AppLog.instance.trace(
+                              "lib/pages/settings_page.dart::_AboutSettings.build.closure#1.closure#2",
+                            );
+                            updates.check(context, manual: true);
+                          },
+                  ),
+                  if (updates.ignoredVersion != null)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        AdaptiveText('已忽略 ${updates.ignoredVersion}'),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: TextButton(
+                            onPressed: updates.clearIgnoredVersion,
+                            child: const Text('恢复提醒'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (updates.error != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        updates.error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('官方发布页'),
+                    subtitle: const SelectableText(
+                      'https://github.com/teikengstudio/XMPlus/releases/latest',
+                    ),
+                    trailing: IconButton(
+                      tooltip: '打开官方发布页',
+                      icon: const Icon(Icons.open_in_new),
+                      onPressed: () {
+                        AppLog.instance.trace(
+                          "lib/pages/settings_page.dart::_AboutSettings.build.closure#1.closure#3",
+                        );
+                        _openContact(
+                          context,
+                          'https://github.com/teikengstudio/XMPlus/releases/latest',
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 24),
             _SettingsCard(
               title: '联系与项目',
