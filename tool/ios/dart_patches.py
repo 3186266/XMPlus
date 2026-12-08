@@ -162,6 +162,10 @@ def apply(patch: dict, revert: bool, dry: bool) -> str:
     if has_new:
         return f"OK    {patch['name']}: 已打过"
     if not has_old:
+        # 后续补丁（perf / crashfix）可能改写了同一段代码，new 文本不再连续存在；
+        # 文件里已经有 [ios-patch] 标记就说明这条早已落地，不该再判失败。
+        if MARK in text:
+            return f"OK    {patch['name']}: 已应用（后续补丁改写过锚点）"
         return f"FAIL  {patch['name']}: 锚点未命中（上游代码已变化，请人工核对 {patch['file']}）"
     if dry:
         return f"WOULD-APPLY {patch['name']}"
