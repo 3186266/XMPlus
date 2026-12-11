@@ -150,6 +150,15 @@ class MediaKitAudioDriver implements AudioDriver {
   ]);
   int _intent = 0;
   int? _resumeIntent;
+  /// [interrupt-fix] 打断了之后的恢复重试计时器（见 _attemptInterruptResume）。
+  Timer? _resumeTimer;
+  /// [interrupt-fix] iOS 原生中断通道是否已接管（见 _installNativeInterruptChannel）。
+  bool _nativeInterrupts = false;
+  /// [interrupt-fix] 最近一次原生中断事件的时间戳（毫秒），用于给插件那条
+  /// 有损路径去重；为 0 表示原生通道一次事件都没来过（通道没装上），
+  /// 此时插件路径照常工作，不会把中断彻底丢掉。
+  int _nativeEventAt = 0;
+  final Stopwatch _interruptClock = Stopwatch()..start();
   // Native state can still be playing while a pause/open command is queued.
   // Focus callbacks must respect the requested state from command admission.
   bool _playRequested = false;
@@ -205,6 +214,9 @@ class MediaKitAudioDriver implements AudioDriver {
       configuration: const PlayerConfiguration(pitch: true, title: 'XMPlus'),
     );
     _player = player;
+    // [interrupt-fix] 尽早接管中断事件：播放开始前就开始打断（比如刚打开
+    // 就收到微信语音）也要能记下恢复意图。
+    _installNativeInterruptChannel();
     _subscriptions.addAll([
       player.stream.playing.listen((_) {
         AppLog.instance.trace(
@@ -376,11 +388,32 @@ class MediaKitAudioDriver implements AudioDriver {
     return result;
   }
 
+  /// [interrupt-fix] 静默入队：与 [_run] 同样的串行队列，但不经过 _perform，
+  /// 因此失败不会弹「运行出错」、也不会记 ERROR —— 打断恢复的重试失败是常态。
+  Future<void> _enqueueQuiet(Future<void> Function() action) {
+    AppLog.instance.trace(
+      "lib/services/audio_driver.dart::MediaKitAudioDriver._enqueueQuiet",
+    );
+
+    final result = _commands.then((_) async {
+      if (!_closed) await action();
+    });
+    _commands = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace __) {},
+    );
+    return result;
+  }
+
   int _cancelResume({bool playRequested = false}) {
     AppLog.instance.trace(
       "lib/services/audio_driver.dart::MediaKitAudioDriver._cancelResume",
     );
 
+    // [interrupt-fix] 用户主动操作（暂停 / 切集 / 拖动）必须立刻掐掉恢复重试，
+    // 否则重试会在几百毫秒后把刚暂停的播放重新拉起来。
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
     _playRequested = playRequested;
     _resumeIntent = null;
     return ++_intent;
@@ -448,7 +481,16 @@ class MediaKitAudioDriver implements AudioDriver {
     if (_closed) return session;
     _session = session;
     _subscriptions.addAll([
-      session.interruptionEventStream.listen(_interrupt, onError: _streamError),
+      session.interruptionEventStream.listen((event) {
+        // [interrupt-fix] 原生通道已接管时，插件这条路径只做兜底：它会把
+        // began(wasSuspended) 直接丢弃、把不带 ShouldResume 的 ended 映射成
+        // unknown。原生通道刚上报过（2s 内）就跳过，避免同一次打断被处理两遍；
+        // 原生通道一直没上报（没装成功）则继续用插件的结果。
+        if (_nativeInterrupts &&
+            _nativeEventAt > 0 &&
+            _interruptClock.elapsedMilliseconds - _nativeEventAt < 2000) return;
+        _interrupt(event);
+      }, onError: _streamError),
       session.becomingNoisyEventStream.listen((_) {
         AppLog.instance.trace(
           "lib/services/audio_driver.dart::MediaKitAudioDriver._audioSession.closure#1",
@@ -464,46 +506,304 @@ class MediaKitAudioDriver implements AudioDriver {
         });
       }, onError: _streamError),
     ]);
+    _installNativeInterruptChannel();
     return session;
   }
 
+  /// [interrupt-fix] iOS 原生中断通道（AppDelegate 里的
+  /// `teikengstudio.xmplus/audio`）。装不上（桌面端 / 通道未注册）就静默返回，
+  /// 继续用 audio_session 插件那条有损但可用的路径。
+  void _installNativeInterruptChannel() {
+    if (!Platform.isIOS || _nativeInterrupts) return;
+    AppLog.instance.trace(
+      "lib/services/audio_driver.dart::MediaKitAudioDriver._installNativeInterruptChannel",
+    );
+
+    const channel = MethodChannel('teikengstudio.xmplus/audio');
+    channel.setMethodCallHandler((call) async {
+      AppLog.instance.trace(
+        "lib/services/audio_driver.dart::MediaKitAudioDriver._installNativeInterruptChannel.closure#1",
+      );
+      if (call.method != 'audioInterruption') {
+        // [interrupt-fix] 回前台兜底：被中断期间系统可能没送 ended，
+        // 这里补一次「该不该续播」的判定。
+        if (call.method == 'appActive') _resumeIfInterrupted();
+        return null;
+      }
+      final args = call.arguments;
+      if (args is! Map) return null;
+      final begin = args['begin'] == true;
+      final shouldResume = args['shouldResume'] == true;
+      _interruptNative(begin: begin, shouldResume: shouldResume);
+      return null;
+    });
+    _nativeInterrupts = true;
+  }
+
+  /// 原生中断入口。与 [_interrupt] 的差别：
+  /// - 不看 AudioInterruptionType（iOS 的 begun 永远是 unknown，ended 的
+  ///   shouldResume 也经常是 false）；
+  /// - ended 时只要「打断前我们想播」，就重试恢复，不看系统给的标志。
+  void _interruptNative({required bool begin, required bool shouldResume}) {
+    AppLog.instance.trace(
+      "lib/services/audio_driver.dart::MediaKitAudioDriver._interruptNative",
+    );
+
+    if (_closed) return;
+    final player = _player;
+    _nativeEventAt = _interruptClock.elapsedMilliseconds;
+    if (begin) {
+      // 新的打断开始时，上一轮恢复重试必须停掉。
+      _resumeTimer?.cancel();
+      _resumeTimer = null;
+      final wasPlaying =
+          _playRequested &&
+          (player?.state.playing == true || _resumeIntent != null);
+      final intent = ++_intent;
+      _resumeIntent = wasPlaying ? intent : null;
+      AppLog.instance.write(
+        AppLogLevel.info,
+        'audio',
+        'Audio interrupted (native)',
+        data: {'wasPlaying': wasPlaying},
+        localOnly: true,
+      );
+      _event('pause', () async {
+        if (intent != _intent) return;
+        await player?.pause();
+        _emit();
+      });
+      return;
+    }
+
+    final pending = _resumeIntent;
+    _resumeIntent = null;
+    // began 被系统吞掉（wasSuspended）时 pending 为空，但 _playRequested 仍为
+    // true 且播放器已停 —— 只可能是被打断，不是用户暂停（暂停会清标志）。
+    final stopped = player != null && player.state.playing == false;
+    final interruptedPause = pending != null || (_playRequested && stopped);
+    if (!interruptedPause) return;
+    AppLog.instance.write(
+      AppLogLevel.info,
+      'audio',
+      'Audio interruption ended (native)',
+      data: {'shouldResume': shouldResume},
+      localOnly: true,
+    );
+    unawaited(
+      _attemptInterruptResume(_intent, 0).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        AppLog.instance.trace(
+          "lib/services/audio_driver.dart::MediaKitAudioDriver._interruptNative.closure#1",
+        );
+
+        AppLog.instance.write(
+          AppLogLevel.warning,
+          'audio',
+          '自动续播失败',
+          error: error,
+          stackTrace: stack,
+          localOnly: true,
+        );
+      }),
+    );
+  }
+
+  /// [interrupt-fix] 回前台兜底：被打断后 App 被挂起过，系统那次 ended 没送到。
+  /// 判定条件与 ended 相同：本来想播、但播放器停着，就续播。
+  void _resumeIfInterrupted() {
+    AppLog.instance.trace(
+      "lib/services/audio_driver.dart::MediaKitAudioDriver._resumeIfInterrupted",
+    );
+
+    if (_closed || !Platform.isIOS) return;
+    final player = _player;
+    if (player == null || !_playRequested) return;
+    if (player.state.playing) return;
+    // 正在重试就不重复排队。
+    if (_resumeTimer != null) return;
+    AppLog.instance.write(
+      AppLogLevel.info,
+      'audio',
+      'Resume probe on foreground',
+      localOnly: true,
+    );
+    unawaited(
+      _attemptInterruptResume(_intent, 0).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        AppLog.instance.trace(
+          "lib/services/audio_driver.dart::MediaKitAudioDriver._resumeIfInterrupted.closure#1",
+        );
+      }),
+    );
+  }
+
+  /// [interrupt-fix] 其它 App 抢占音频（微信语音、短视频、来电）结束后自动续播。
+  ///
+  /// iOS 的 AVAudioSession 只给两种 event：began 一律是 unknown，ended 是否带
+  /// shouldResume 也经常是 false（微信语音就不带）。上游把 unknown 当成
+  /// 「永久放弃」，把 _playRequested 清掉，于是每次被打断都要用户手动点播放。
+  /// 现在改成：只要打断发生时我们本来是「想播」的状态，ended 之后就重试恢复。
   void _interrupt(AudioInterruptionEvent event) {
     AppLog.instance.trace(
       "lib/services/audio_driver.dart::MediaKitAudioDriver._interrupt",
     );
 
     if (_closed) return;
-    if (event.type == AudioInterruptionType.unknown) _playRequested = false;
+    final player = _player;
     if (event.begin) {
-      final resume =
+      // Android 的 unknown 表示永久失去焦点（来电 / 其它播放器长期占用），
+      // iOS 的 unknown 只是普通的「被打断」，不能一律放弃恢复。
+      final permanentLoss =
+          event.type == AudioInterruptionType.unknown && Platform.isAndroid;
+      if (permanentLoss) _playRequested = false;
+      final wasPlaying =
           _playRequested &&
-          event.type != AudioInterruptionType.unknown &&
-          (_player?.state.playing == true || _resumeIntent != null);
+          (player?.state.playing == true || _resumeIntent != null);
       final intent = ++_intent;
-      _resumeIntent = resume ? intent : null;
+      _resumeIntent = (wasPlaying && !permanentLoss) ? intent : null;
+      AppLog.instance.write(
+        AppLogLevel.info,
+        'audio',
+        'Audio interrupted',
+        data: {
+          'type': event.type.name,
+          'wasPlaying': wasPlaying,
+          'resume': _resumeIntent != null,
+        },
+        localOnly: true,
+      );
       _event('pause', () async {
         AppLog.instance.trace(
           "lib/services/audio_driver.dart::MediaKitAudioDriver._interrupt.closure#1",
         );
 
         if (intent != _intent) return;
-        await _player?.pause();
+        await player?.pause();
         _emit();
-        // Keep transient focus requests registered so Android can send gain.
-        if (event.type == AudioInterruptionType.unknown) await _releaseFocus();
+        // 必须保留瞬时焦点请求，Android 才能把 gain 事件送回来。
+        if (permanentLoss) await _releaseFocus();
       });
-    } else {
-      final intent = _resumeIntent;
-      _resumeIntent = null;
-      if (event.type != AudioInterruptionType.unknown && intent != null) {
-        _event('play', () {
-          AppLog.instance.trace(
-            "lib/services/audio_driver.dart::MediaKitAudioDriver._interrupt.closure#2",
-          );
-          return _play(intent);
-        });
-      }
+      return;
     }
+
+    final pending = _resumeIntent;
+    _resumeIntent = null;
+    // 两种「被打断后该恢复」的情形：
+    // 1) began 时记下了恢复意图（正常路径）；
+    // 2) began 被系统吞掉（AVAudioSessionInterruptionWasSuspendedKey 为 true 时
+    //    audio_session 不发 began），但 _playRequested 仍为 true 且播放器已停 ——
+    //    除了打断没有别的路径能造成「想播却没在播」，手动暂停会先清 _playRequested。
+    final stopped = player != null && player.state.playing == false;
+    final interruptedPause =
+        pending != null || (Platform.isIOS && _playRequested && stopped);
+    if (!interruptedPause) return;
+    // Android 的 unknown 表示焦点没拿回来，恢复了也没声音。
+    if (event.type == AudioInterruptionType.unknown && Platform.isAndroid) return;
+    final intent = _intent;
+    AppLog.instance.write(
+      AppLogLevel.info,
+      'audio',
+      'Audio interruption ended',
+      data: {'type': event.type.name},
+      localOnly: true,
+    );
+    // 重试不能包在 _event 里：命令队列不可重入，而每次尝试内部还要入队。
+    unawaited(
+      _attemptInterruptResume(intent, 0).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        AppLog.instance.trace(
+          "lib/services/audio_driver.dart::MediaKitAudioDriver._interrupt.closure#2",
+        );
+      }),
+    );
+  }
+
+  /// [interrupt-fix] 打断结束后重试恢复：微信语音刚挂断时会话还被它占着几百
+  /// 毫秒，立刻 setActive 会抛 560557684。这里分次重试约 2.5 秒。
+  ///
+  /// 每次尝试单独排进命令队列（用 Timer 隔开），而不是在一个命令里 sleep 轮询：
+  /// 否则用户在这几秒内点暂停/切集，要等整轮重试跑完才轮到他的命令（表现为点
+  /// 了没反应）。用户任何操作都会 ++_intent，_canPlay 立刻变 false 终止重试。
+  Future<void> _attemptInterruptResume(int intent, int attempt) async {
+    AppLog.instance.trace(
+      "lib/services/audio_driver.dart::MediaKitAudioDriver._attemptInterruptResume",
+    );
+
+    if (!_canPlay(intent)) return;
+    final player = _player;
+    if (player == null) return;
+    var done = false;
+    try {
+      // [interrupt-fix] 走静默入队：_run 内部的 _perform 会把失败记成 ERROR
+      // 并弹「运行出错」，而这里失败只是「会话还没还回来」，属于正常重试过程。
+      await _enqueueQuiet(() async {
+        if (!_canPlay(intent)) return;
+        if (Platform.isAndroid || Platform.isIOS) {
+          final session = await _audioSession();
+          if (!_canPlay(intent)) return;
+          final granted = await session.setActive(true);
+          // Android 拿不到焦点就别硬播，下一轮再试。
+          if (!granted && Platform.isAndroid) return;
+        }
+        if (!_canPlay(intent)) return;
+        if (player.state.playing) {
+          // began 被系统吞掉的场景：mpv 仍以为自己还在播，但音频设备已断，
+          // 同位置 seek 一次让 libmpv 重建 audio output。
+          await player.seek(player.state.position);
+        } else {
+          await player.play();
+        }
+        done = true;
+        _emit();
+      });
+    } catch (failure, stack) {
+      // 会话仍被抢占 / mpv 尚未就绪：留给下一轮重试，不改界面状态。
+      AppLog.instance.write(
+        AppLogLevel.warning,
+        'audio',
+        '打断后恢复播放尝试失败，继续重试',
+        data: {'attempt': attempt},
+        error: failure,
+        stackTrace: stack,
+        localOnly: true,
+      );
+    }
+    if (done) {
+      AppLog.instance.write(
+        AppLogLevel.info,
+        'audio',
+        'Audio resumed after interruption',
+        data: {'attempt': attempt},
+        localOnly: true,
+      );
+      return;
+    }
+    if (!_canPlay(intent)) return;
+    const maxAttempts = 10;
+    if (attempt + 1 >= maxAttempts) {
+      // 全部重试失败：界面回到暂停态，别显示「正在播放」却没声音。
+      AppLog.instance.write(
+        AppLogLevel.warning,
+        'audio',
+        '打断后自动恢复失败，等待手动播放',
+        localOnly: true,
+      );
+      _playRequested = false;
+      _emit();
+      return;
+    }
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer(const Duration(milliseconds: 250), () {
+      _resumeTimer = null;
+      unawaited(_attemptInterruptResume(intent, attempt + 1));
+    });
   }
 
   Future<void> _releaseFocus({bool force = false}) async {
